@@ -2,156 +2,445 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>오피스 서바이버 MVP</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>오피스 서바이버 v2 — 횡스크롤 직장 어드벤처</title>
   <link rel="manifest" href="./manifest.json" />
-  <meta name="theme-color" content="#1a1a2e" />
-  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <link rel="icon" href="./icons/icon-192.png" />
+  <meta name="theme-color" content="#12161f" />
+  <meta name="description" content="전투 없이, 횡으로 걸으며 선택으로 회사 하루를 넘기는 직장 생활 어드벤처" />
   <style>
-    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
-    body { margin: 0; padding: 0; background: #111; overflow: hidden; font-family: 'Malgun Gothic', sans-serif; color: #fff; }
-    #game-container { width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; }
-
-    /* 상단 기능 버튼 */
-    .top-bar { position: fixed; top: 12px; right: 14px; z-index: 20; display: flex; gap: 8px; }
-    .top-btn {
-      color: #fff; border: 2px solid #fff; padding: 7px 12px;
-      font-weight: bold; font-size: 12px; border-radius: 6px; cursor: pointer;
-    }
-    #btn-story-input { background: #3f51b5; box-shadow: 0 3px 0 #1a237e; }
-    #btn-photo-bypass { background: #ff2e63; box-shadow: 0 3px 0 #900; }
-    .top-btn:active { transform: translateY(2px); box-shadow: none; }
-
-    /* 좁은 모바일 가로 화면에서는 상단 버튼을 줄여 보스 HP 바를 가리지 않게 */
-    @media (max-width: 900px) {
-      .top-bar { top: 8px; right: 10px; gap: 6px; }
-      .top-btn { font-size: 11px; padding: 5px 8px; }
+    :root {
+      --bg: #10141c;
+      --panel: rgba(14, 18, 28, 0.93);
+      --line: rgba(120, 170, 255, 0.32);
+      --text: #f2f5fa;
+      --muted: #9aa8bd;
+      --mental: #46d67d;
+      --trust: #5aa9ff;
+      --work: #ffb454;
+      --accent: #7cc4ff;
+      --hud-h: 46px;
     }
 
-    /* 모바일 가상 패드 */
-    .pad-left { position: fixed; bottom: 18px; left: 18px; display: flex; gap: 14px; z-index: 20; }
-    .pad-right { position: fixed; bottom: 18px; right: 18px; display: flex; gap: 12px; z-index: 20; align-items: flex-end; }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    .hidden { display: none !important; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; padding: 0; overflow: hidden; background: #0b0e14; color: var(--text);
+      font-family: 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif;
+      touch-action: none;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; }
+
+    /* ---------------- HUD ---------------- */
+    #hud {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+      display: flex; align-items: center; gap: 10px;
+      padding: 7px 12px calc(7px + env(safe-area-inset-top, 0px));
+      background: linear-gradient(180deg, rgba(10, 13, 20, 0.92) 0%, rgba(10, 13, 20, 0.72) 70%, rgba(10, 13, 20, 0) 100%);
+      pointer-events: none;
+    }
+    #hud > * { pointer-events: auto; }
+
+    .clock {
+      display: flex; align-items: center; gap: 5px; flex: 0 0 auto;
+      font-variant-numeric: tabular-nums; font-weight: 800; font-size: 15px; letter-spacing: 0.3px;
+      padding: 3px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .clock .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+    .stats { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; }
+    .stat { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; }
+    .stat .name { flex: 0 0 auto; font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: -0.2px; }
+    .stat .bar { position: relative; flex: 1 1 auto; height: 7px; min-width: 24px; border-radius: 99px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+    .stat .bar > i { position: absolute; inset: 0 auto 0 0; width: 50%; border-radius: 99px; transition: width 0.55s cubic-bezier(.2,.8,.2,1); }
+    .stat[data-stat="mental"] .bar > i { background: linear-gradient(90deg, #2fae63, var(--mental)); }
+    .stat[data-stat="trust"]  .bar > i { background: linear-gradient(90deg, #2f77c9, var(--trust)); }
+    .stat[data-stat="work"]   .bar > i { background: linear-gradient(90deg, #d98a2b, var(--work)); }
+    .stat .val { flex: 0 0 auto; width: 20px; text-align: right; font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+    .hud-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+    .buff {
+      display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 800; color: #ffd76a;
+      background: rgba(255, 193, 7, 0.14); border: 1px solid rgba(255, 193, 7, 0.5);
+      padding: 3px 8px; border-radius: 99px; white-space: nowrap;
+      animation: buffGlow 2.4s ease-in-out infinite;
+    }
+    @keyframes buffGlow { 0%, 100% { box-shadow: 0 0 0 rgba(255,193,7,0); } 50% { box-shadow: 0 0 12px rgba(255,193,7,.45); } }
+
+    .hud-btn {
+      font: inherit; font-size: 11px; font-weight: 800; color: #dbe7f7; cursor: pointer;
+      background: rgba(90, 140, 220, 0.22); border: 1px solid rgba(140, 190, 255, 0.45);
+      padding: 5px 10px; border-radius: 8px; white-space: nowrap;
+    }
+    .hud-btn:active { transform: translateY(1px); background: rgba(120, 170, 255, 0.35); }
+    .hud-btn .short { display: none; }
+
+    /* ---------------- 이동 패드 / 행동 버튼 ---------------- */
+    .pads {
+      position: fixed; left: 0; right: 0; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); z-index: 20;
+      display: flex; align-items: flex-end; justify-content: space-between;
+      padding: 0 16px; pointer-events: none;
+      transition: opacity .2s ease, transform .2s ease;
+    }
+    .pads > * { pointer-events: auto; }
+    .pads.off { opacity: 0; transform: translateY(14px); pointer-events: none; }
+    .pads.off > * { pointer-events: none; }
+    .pad-group { display: flex; gap: 12px; align-items: flex-end; }
     .v-btn {
-      width: 58px; height: 58px; border-radius: 50%;
-      background: rgba(255, 255, 255, 0.18); border: 2px solid rgba(255, 255, 255, 0.5);
-      color: #fff; font-weight: bold; font-size: 14px;
-      display: flex; justify-content: center; align-items: center;
+      width: 58px; height: 58px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.42);
+      background: rgba(20, 26, 38, 0.5); color: #fff; font-size: 20px; font-weight: 800;
+      display: flex; align-items: center; justify-content: center; cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+      -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+      transition: transform .08s ease, background .12s ease;
     }
-    .v-btn.active { background: rgba(0, 255, 136, 0.5); transform: scale(0.94); }
-    .v-btn.attack { background: rgba(255, 193, 7, 0.35); border-color: #ffc107; }
-    .v-btn.dash { width: 48px; height: 48px; font-size: 12px; background: rgba(0, 188, 212, 0.35); border-color: #00bcd4; }
+    .v-btn:active, .v-btn.active { background: rgba(90, 170, 255, 0.55); transform: scale(0.94); }
 
-    /* 공통 모달 */
-    .modal-overlay {
-      display: none; position: fixed; inset: 0; z-index: 50;
-      background: rgba(0, 0, 0, 0.85); justify-content: center; align-items: center; padding: 20px;
+    .v-btn.action {
+      width: 82px; height: 82px; flex-direction: column; gap: 1px; line-height: 1;
+      background: rgba(24, 38, 30, 0.55); border-color: rgba(120, 230, 160, 0.5);
+      font-size: 15px;
     }
-    .modal-box {
-      background: #1e1e36; border: 2px solid #00ff88; border-radius: 10px;
-      max-width: 440px; width: 100%; padding: 20px; text-align: center;
+    .v-btn.action .act-label { font-size: 15px; font-weight: 900; }
+    .v-btn.action .act-key { font-size: 9px; font-weight: 700; color: #9fe8bd; letter-spacing: .5px; }
+    .v-btn.action.ready {
+      border-color: #6cf3a4; background: rgba(30, 120, 70, 0.6);
+      animation: readyPulse 1.5s ease-in-out infinite;
     }
-    .modal-box h3 { margin: 0 0 8px; color: #00ff88; }
-    .modal-box p { font-size: 13px; line-height: 1.5; color: #ddd; margin-bottom: 14px; }
-    .modal-box textarea {
-      width: 100%; height: 90px; padding: 10px; border-radius: 6px; border: 1px solid #555;
-      background: #111; color: #fff; font-size: 13px; resize: none; margin-bottom: 12px;
-      user-select: text; -webkit-user-select: text; touch-action: auto;
-    }
-    .modal-actions { display: flex; gap: 10px; justify-content: center; }
-    .btn-action { padding: 10px 16px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; }
-    .btn-primary { background: #00ff88; color: #111; }
-    .btn-cancel { background: #555; color: #fff; }
-    .status-msg { margin-top: 10px; font-size: 13px; color: #ffc107; min-height: 20px; }
-
-    /* 오프라인 데모 표시 (백엔드 없이 Mock으로 동작 중일 때만 보임) */
-    #offline-badge {
-      display: none; position: fixed; bottom: 88px; left: 14px; z-index: 20;
-      background: rgba(255, 193, 7, 0.16); border: 1px solid #ffc107; color: #ffc107;
-      font-size: 11px; font-weight: bold; padding: 5px 9px; border-radius: 6px;
-      max-width: 60vw;
+    @keyframes readyPulse {
+      0%, 100% { box-shadow: 0 0 0 rgba(108, 243, 164, 0.0); }
+      50% { box-shadow: 0 0 22px rgba(108, 243, 164, 0.55); }
     }
 
-    /* 다음 스테이지 플로팅 버튼 */
-    #btn-next-stage {
-      display: none; position: fixed; bottom: 95px; left: 50%; transform: translateX(-50%);
-      z-index: 30; background: #00ff88; color: #111; border: 2px solid #fff;
-      padding: 12px 22px; font-size: 14px; font-weight: bold; border-radius: 8px; cursor: pointer;
+    #hint {
+      position: fixed; left: 50%; top: calc(var(--hud-h) + 6px); transform: translateX(-50%);
+      z-index: 19; font-size: 11px; font-weight: 700; color: #e8eef8;
+      background: rgba(8, 12, 20, 0.6); border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 5px 12px; border-radius: 99px; white-space: nowrap;
+      max-width: 56vw; overflow: hidden; text-overflow: ellipsis;
+      transition: opacity .2s ease;
+    }
+    #hint.hidden { opacity: 0; }
+
+    /* ---------------- 토스트 ---------------- */
+    #toast {
+      position: fixed; top: calc(var(--hud-h) + 38px); left: 50%; transform: translateX(-50%) translateY(-8px);
+      z-index: 30; font-size: 12px; font-weight: 800; color: #eaf2ff;
+      background: rgba(20, 30, 46, 0.92); border: 1px solid rgba(120, 190, 255, 0.5);
+      padding: 7px 14px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+      opacity: 0; pointer-events: none; transition: opacity .22s ease, transform .22s ease;
+      max-width: 86vw; text-align: center;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* ---------------- 대화 패널 ---------------- */
+    .panel {
+      position: fixed; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+      z-index: 40; width: min(980px, 96vw);
+      background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+      padding: 12px 14px 13px; box-shadow: 0 -6px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    }
+    .panel.hidden { display: none; }
+    .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+    .dlg-speaker { font-size: 12px; font-weight: 900; color: var(--accent); letter-spacing: -0.2px; }
+    .dlg-tag { font-size: 10px; font-weight: 800; color: #ffd76a; background: rgba(255, 193, 7, .13); border: 1px solid rgba(255,193,7,.35); padding: 2px 7px; border-radius: 99px; }
+    .dlg-tag.hidden { display: none; }
+    .dlg-text { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: #e9eff8; white-space: pre-line; word-break: keep-all; }
+    .dlg-text .em { color: #ffd76a; font-weight: 800; }
+    .dlg-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); gap: 8px; }
+    .choice {
+      display: flex; flex-direction: column; gap: 3px; text-align: left; cursor: pointer;
+      font: inherit; color: #eaf2ff; padding: 8px 10px; border-radius: 10px;
+      background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.17);
+      transition: background .12s ease, border-color .12s ease, transform .08s ease;
+    }
+    .choice:hover, .choice:focus-visible { background: rgba(124, 196, 255, 0.16); border-color: rgba(124, 196, 255, 0.65); outline: none; }
+    .choice:active { transform: scale(0.985); }
+    .choice .label { font-size: 12px; font-weight: 800; line-height: 1.35; display: flex; gap: 6px; align-items: flex-start; }
+    .choice .key {
+      flex: 0 0 auto; width: 16px; height: 16px; border-radius: 4px; font-size: 10px; font-weight: 900;
+      background: rgba(124, 196, 255, 0.22); color: #bfe0ff; display: inline-flex; align-items: center; justify-content: center; margin-top: 1px;
+    }
+    .choice .hint { font-size: 10px; font-weight: 700; color: var(--muted); }
+    .choice.locked { opacity: 0.5; cursor: not-allowed; border-style: dashed; }
+    .choice.locked .hint { color: #ff9db3; }
+    .choice.photo .label { color: #ffd76a; }
+    .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+    .btn {
+      font: inherit; font-size: 12px; font-weight: 900; cursor: pointer; padding: 8px 16px;
+      border-radius: 9px; border: 1px solid transparent; color: #08111c; background: #8fd0ff;
+      box-shadow: 0 3px 0 rgba(0, 0, 0, 0.3);
+    }
+    .btn:active { transform: translateY(2px); box-shadow: none; }
+    .btn.ghost { background: rgba(255, 255, 255, 0.08); color: #dbe7f7; border-color: rgba(255, 255, 255, 0.22); box-shadow: none; }
+    .btn.primary { background: #6cf3a4; }
+    .deltas { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 0; grid-column: 1 / -1; }
+    .delta { font-size: 11px; font-weight: 900; padding: 2px 8px; border-radius: 99px; }
+    .delta.up { color: #7df3ae; background: rgba(70, 214, 125, .14); border: 1px solid rgba(70, 214, 125, .4); }
+    .delta.down { color: #ff9db3; background: rgba(255, 107, 138, .13); border: 1px solid rgba(255, 107, 138, .38); }
+
+    /* ---------------- 모달 공통 ---------------- */
+    .overlay {
+      position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
+      padding: 16px; background: rgba(6, 9, 15, 0.86);
+      -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    }
+    .overlay.hidden { display: none; }
+    .card {
+      width: min(520px, 96vw); max-height: 92vh; overflow-y: auto;
+      background: linear-gradient(180deg, #172033, #101724);
+      border: 1px solid rgba(124, 196, 255, 0.3); border-radius: 16px;
+      padding: 20px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+    }
+    .card h2 { margin: 0 0 6px; font-size: 19px; letter-spacing: -0.4px; }
+    .card h3 { margin: 0 0 8px; font-size: 15px; color: var(--accent); }
+    .card p { margin: 0 0 12px; font-size: 12.5px; line-height: 1.6; color: #cfdaea; word-break: keep-all; }
+    .card .muted { color: var(--muted); font-size: 11.5px; }
+    textarea {
+      width: 100%; height: 96px; resize: none; padding: 10px 12px; border-radius: 10px;
+      background: #0b111c; border: 1px solid rgba(255, 255, 255, 0.18); color: #eaf2ff;
+      font: inherit; font-size: 12.5px; line-height: 1.5; user-select: text; -webkit-user-select: text;
+    }
+    textarea:focus { outline: none; border-color: rgba(124, 196, 255, 0.7); }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 12px; }
+    .chip {
+      font: inherit; font-size: 10.5px; font-weight: 700; color: #b9cbe3; cursor: pointer;
+      background: rgba(255, 255, 255, 0.06); border: 1px dashed rgba(255, 255, 255, 0.22);
+      padding: 4px 9px; border-radius: 99px;
+    }
+    .chip:active { background: rgba(124, 196, 255, 0.18); }
+    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+    .status { margin-top: 10px; font-size: 11.5px; font-weight: 700; color: #ffd76a; min-height: 16px; line-height: 1.45; }
+
+    /* 현실 인증 */
+    .photo-frame {
+      height: 116px; border-radius: 12px; margin-bottom: 12px; overflow: hidden;
+      border: 1px dashed rgba(255, 193, 7, 0.5); background: rgba(255, 193, 7, 0.07);
+      display: flex; align-items: center; justify-content: center; font-size: 40px;
+    }
+    .photo-frame img { width: 100%; height: 100%; object-fit: cover; }
+    .photo-note { font-size: 10.5px; color: #ffb3c1; background: rgba(255, 107, 138, 0.08); border-left: 3px solid rgba(255, 107, 138, .6); padding: 6px 9px; border-radius: 4px; margin: 0 0 8px; }
+
+    /* 인트로 */
+    #intro .card { width: min(560px, 96vw); text-align: left; }
+    .logo { font-size: 11px; font-weight: 900; letter-spacing: 3px; color: var(--accent); margin-bottom: 8px; }
+    #intro h2 { font-size: 23px; line-height: 1.3; margin-bottom: 10px; }
+    .how { display: grid; gap: 6px; margin: 12px 0 16px; font-size: 11.5px; color: #cfdaea; }
+    .how div { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 7px 10px; }
+    .how b { color: #ffd76a; }
+
+    /* 엔딩 */
+    #ending { z-index: 65; }
+    #ending .card { width: min(600px, 96vw); border-width: 2px; max-height: 94vh; }
+    .end-emoji { font-size: 40px; line-height: 1; margin-bottom: 6px; }
+    .end-title { font-size: 25px; font-weight: 900; letter-spacing: -0.8px; margin: 0 0 4px; }
+    .end-sub { font-size: 11.5px; font-weight: 700; color: var(--muted); margin-bottom: 12px; }
+    .end-lines p { font-size: 12.5px; line-height: 1.65; color: #e2eaf5; margin: 0 0 8px; }
+    .end-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
+    .end-stat { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px; padding: 8px; text-align: center; }
+    .end-stat .n { font-size: 10.5px; color: var(--muted); font-weight: 700; }
+    .end-stat .v { font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; }
+    .end-log { margin: 10px 0 14px; display: grid; gap: 5px; }
+    .end-log div { font-size: 11px; color: #c3d2e5; display: flex; gap: 6px; }
+    .end-log .z { color: var(--accent); font-weight: 800; flex: 0 0 62px; }
+    .end-tip { font-size: 11.5px; color: #ffd76a; background: rgba(255, 193, 7, 0.08); border-radius: 8px; padding: 8px 10px; margin-bottom: 14px; line-height: 1.5; }
+
+    /* ---------------- 작은 화면(모바일 가로 844×390) ---------------- */
+    @media (max-height: 470px) {
+      :root { --hud-h: 38px; }
+      #hud { padding: 5px 9px; gap: 8px; }
+      .clock { font-size: 12.5px; padding: 2px 6px; }
+      .stat { gap: 4px; }
+      .stat .name { font-size: 10px; }
+      .stat .val { font-size: 10px; width: 18px; }
+      .stat .bar { height: 6px; }
+      .buff { font-size: 10px; padding: 2px 6px; }
+      .hud-btn { font-size: 10px; padding: 4px 8px; }
+      .pads { bottom: 8px; padding: 0 10px; }
+      .v-btn { width: 50px; height: 50px; font-size: 17px; }
+      .v-btn.action { width: 66px; height: 66px; }
+      .v-btn.action .act-label { font-size: 13px; }
+      .v-btn.action .act-key { font-size: 8px; }
+      #hint { font-size: 10px; padding: 4px 10px; top: calc(var(--hud-h) + 4px); }
+      .panel { padding: 9px 11px 10px; bottom: 6px; border-radius: 12px; }
+      .dlg-text { font-size: 11.5px; line-height: 1.45; margin-bottom: 8px; }
+      .dlg-speaker { font-size: 11px; }
+      .dlg-choices { gap: 6px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+      .choice { padding: 6px 8px; gap: 2px; }
+      .choice .label { font-size: 11px; }
+      .choice .hint { font-size: 9px; }
+      .btn { font-size: 11px; padding: 6px 12px; }
+      .card { padding: 15px; }
+      .card h2 { font-size: 17px; }
+      .card p { font-size: 11.5px; }
+      #intro h2 { font-size: 19px; }
+      .how { font-size: 10.5px; margin: 9px 0 12px; }
+      .how div { padding: 5px 8px; }
+      .end-emoji { font-size: 22px; margin-bottom: 2px; }
+      .end-title { font-size: 18px; margin-bottom: 2px; }
+      .end-sub { font-size: 10px; margin-bottom: 6px; }
+      .end-lines p { font-size: 10.5px; line-height: 1.45; margin: 0 0 4px; }
+      .end-stats { margin: 7px 0; gap: 6px; }
+      .end-stat { padding: 4px; }
+      .end-stat .n { font-size: 9px; }
+      .end-stat .v { font-size: 14px; }
+      .end-log { margin: 5px 0 7px; gap: 2px; }
+      .end-log div { font-size: 9.5px; }
+      .end-log .z { flex-basis: 52px; }
+      .end-tip { font-size: 9.5px; padding: 6px 8px; margin-bottom: 7px; line-height: 1.4; }
+      #ending .card { padding: 12px 14px; }
+      .card .modal-actions .btn { font-size: 10.5px; padding: 6px 11px; }
+      textarea { height: 68px; font-size: 11.5px; }
+      .photo-frame { height: 84px; font-size: 30px; }
+    }
+    @media (max-width: 720px) {
+      .hud-btn .long { display: none; }
+      .hud-btn .short { display: inline; }
+      .stat .name { display: none; }
+      .stat .val { width: 18px; }
+      .stats { gap: 7px; }
     }
   </style>
 </head>
 <body>
-  <div id="game-container"></div>
+  <canvas id="game"></canvas>
 
-  <div class="top-bar">
-    <button class="top-btn" id="btn-story-input">📝 내 썰로 스테이지 생성</button>
-    <button class="top-btn" id="btn-photo-bypass">📷 현실 인증 (즉시 클리어)</button>
-  </div>
-
-  <button id="btn-next-stage">▶ AI가 예측한 다음 스테이지 도전</button>
-  <div id="offline-badge"></div>
-
-  <div class="pad-left">
-    <div class="v-btn" id="btn-left">◀</div>
-    <div class="v-btn" id="btn-right">▶</div>
-  </div>
-
-  <div class="pad-right">
-    <div class="v-btn dash" id="btn-dash">대시</div>
-    <div class="v-btn attack" id="btn-attack">반박</div>
-    <div class="v-btn" id="btn-jump">점프</div>
-  </div>
-
-  <!-- 내 회사 썰 입력 모달 -->
-  <div class="modal-overlay" id="story-modal">
-    <div class="modal-box">
-      <h3>📝 오늘 회사에서 무슨 일이 있었나요?</h3>
-      <p>겪었던 힘든 일이나 AI에게 털어놓았던 메모리를 붙여넣으면, 나만의 보스전 스테이지로 즉시 변환합니다.</p>
-      <textarea id="story-textarea" placeholder="예: 금요일 5시에 팀장님이 갑자기 디자인 느낌을 처음부터 다시 잡자고 하셨다..."></textarea>
-      <div class="modal-actions">
-        <button class="btn-action btn-primary" id="btn-generate-stage">스테이지 생성</button>
-        <button class="btn-action btn-cancel" id="btn-close-story">닫기</button>
+  <!-- HUD -->
+  <div id="hud">
+    <div class="clock"><span class="dot"></span><span id="hud-time">09:00</span></div>
+    <div class="stats">
+      <div class="stat" data-stat="mental">
+        <span class="name">멘탈</span>
+        <div class="bar"><i id="bar-mental" style="width:62%"></i></div>
+        <span class="val" id="val-mental">62</span>
       </div>
-      <div class="status-msg" id="story-status"></div>
+      <div class="stat" data-stat="trust">
+        <span class="name">신뢰도</span>
+        <div class="bar"><i id="bar-trust" style="width:55%"></i></div>
+        <span class="val" id="val-trust">55</span>
+      </div>
+      <div class="stat" data-stat="work">
+        <span class="name">업무</span>
+        <div class="bar"><i id="bar-work" style="width:40%"></i></div>
+        <span class="val" id="val-work">40</span>
+      </div>
+    </div>
+    <div class="hud-right">
+      <span class="buff hidden" id="buff-chip">☕ 카페인 방어막</span>
+      <button class="hud-btn" id="btn-story"><span class="long">📝 내 썰로 하루</span><span class="short">📝 썰</span></button>
     </div>
   </div>
 
-  <!-- 현실 사진 인증 모달 -->
-  <div class="modal-overlay" id="photo-modal">
-    <div class="modal-box">
-      <h3 id="mission-title">미션 불러오는 중...</h3>
-      <p id="mission-desc"></p>
-      <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;" />
-      <div class="modal-actions">
-        <button class="btn-action btn-primary" id="btn-open-camera">사진 찍기 / 선택</button>
-        <button class="btn-action btn-cancel" id="btn-close-photo">전투로 복귀</button>
+  <div id="toast"></div>
+
+  <!-- 이동 / 행동 -->
+  <div class="pads" id="pads">
+    <div class="pad-group">
+      <button class="v-btn" id="btn-left" aria-label="왼쪽으로 이동">◀</button>
+      <button class="v-btn" id="btn-right" aria-label="오른쪽으로 이동">▶</button>
+    </div>
+    <div class="pad-group">
+      <button class="v-btn action" id="btn-action" aria-label="상호작용">
+        <span class="act-label">행동</span>
+        <span class="act-key">SPACE</span>
+      </button>
+    </div>
+  </div>
+  <div id="hint">▶ 내 자리 · 09:00</div>
+
+  <!-- 대화 패널 -->
+  <div class="panel hidden" id="dialogue">
+    <div class="dlg-head">
+      <span class="dlg-speaker" id="dlg-speaker">09:02 · 내 자리</span>
+      <span class="dlg-tag hidden" id="dlg-tag">☕ 카페인 방어막</span>
+    </div>
+    <p class="dlg-text" id="dlg-text"></p>
+    <div class="dlg-choices" id="dlg-choices"></div>
+    <div class="dlg-actions" id="dlg-actions"></div>
+  </div>
+
+  <!-- 인트로 -->
+  <div class="overlay" id="intro">
+    <div class="card">
+      <div class="logo">OFFICE SURVIVOR · V2</div>
+      <h2>전투는 없습니다.<br />오늘 하루를 어떻게 넘길까요?</h2>
+      <p>사무실을 횡으로 걸어 다니며 사람과 사건을 마주하고, 선택으로 하루를 넘깁니다.
+        멘탈·신뢰도·업무 세 가지가 오늘의 엔딩을 결정합니다.</p>
+      <div class="how">
+        <div><b>◀ ▶</b> 이동 · <b>Shift</b> 달리기 · 모바일은 화면 아래 패드</div>
+        <div><b>Space / E</b> 상호작용 · 가까이 가면 말풍선이 뜹니다</div>
+        <div><b>1 ~ 4</b> 선택지 · 키보드로도 고를 수 있습니다</div>
       </div>
-      <div class="status-msg" id="photo-status"></div>
+      <div class="modal-actions">
+        <button class="btn primary" id="btn-start">출근하기 · 09:00</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 내 썰로 하루 만들기 -->
+  <div class="overlay hidden" id="story-modal">
+    <div class="card">
+      <h3>📝 내 썰로 하루 만들기</h3>
+      <p>회사에서 있었던 일을 적으면, 그 상황이 오늘 하루 4개 이벤트로 재구성됩니다.</p>
+      <textarea id="story-text" placeholder="예: 금요일 5시에 팀장님이 '느낌이 안 산다'며 처음부터 다시 잡자고 했다. 옆자리 동료는 이미 퇴근했고 메신저엔 42개가 쌓였다."></textarea>
+      <div class="chips" id="story-chips">
+        <button class="chip" data-sample="금요일 5시에 팀장님이 '느낌이 안 산다'며 처음부터 다시 잡자고 했다. 옆자리 동료는 이미 퇴근했고 메신저엔 42개가 쌓였다.">무한 수정 썰</button>
+        <button class="chip" data-sample="월요일 아침부터 고객사에서 클레임이 왔고, 오후엔 임원 보고가 잡혀 있다. 팀원은 반차라 혼자 다 해야 한다.">고객 클레임 썰</button>
+        <button class="chip" data-sample="행사 전날인데 시식회 반응이 안 좋다는 연락을 받았다. 밤늦게까지 다시 준비해야 할 것 같다.">행사 D-1 썰</button>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" id="btn-story-close">닫기</button>
+        <button class="btn primary" id="btn-story-build">하루 만들기</button>
+      </div>
+      <div class="status" id="story-status"></div>
+    </div>
+  </div>
+
+  <!-- 현실 인증 -->
+  <div class="overlay hidden" id="photo-modal">
+    <div class="card">
+      <h3>📷 현실 인증 — 카페인 방어막</h3>
+      <p id="photo-desc">지금 손에 든 컵이나 음료를 찍어 올리면 <b>카페인 방어막</b>이 전개됩니다.
+        멘탈 +25, 그리고 오후 회의실에서 히든 선택지가 열립니다.</p>
+      <div class="photo-frame" id="photo-preview">☕</div>
+      <p class="photo-note">사내 보안: 모니터 화면 · 사원증 · 문서는 찍지 마세요. 컵이나 음료만.</p>
+      <input type="file" id="camera-input" accept="image/*" capture="environment" hidden />
+      <div class="modal-actions">
+        <button class="btn ghost" id="btn-photo-close">그냥 돌아가기</button>
+        <button class="btn primary" id="btn-photo-shot">사진 찍기 / 선택</button>
+      </div>
+      <div class="status" id="photo-status"></div>
+    </div>
+  </div>
+
+  <!-- 엔딩 -->
+  <div class="overlay hidden" id="ending">
+    <div class="card">
+      <div class="end-emoji" id="end-emoji">🏃</div>
+      <h2 class="end-title" id="end-title">칼퇴의 달인</h2>
+      <div class="end-sub" id="end-sub"></div>
+      <div class="end-lines" id="end-lines"></div>
+      <div class="end-stats" id="end-stats"></div>
+      <div class="end-log" id="end-log"></div>
+      <div class="end-tip" id="end-tip"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" id="btn-ending-story">📝 내 썰로 새 하루</button>
+        <button class="btn primary" id="btn-ending-retry">다시 하루 시작</button>
+      </div>
     </div>
   </div>
 
   <script>
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
     }
-
-    window.virtualInput = { left: false, right: false, jump: false, attack: false, dash: false };
-
-    function bindButton(id, key) {
-      const el = document.getElementById(id);
-      const onDown = (e) => { e.preventDefault(); window.virtualInput[key] = true; el.classList.add('active'); };
-      const onUp = (e) => { e.preventDefault(); window.virtualInput[key] = false; el.classList.remove('active'); };
-      el.addEventListener('pointerdown', onDown);
-      el.addEventListener('pointerup', onUp);
-      el.addEventListener('pointerleave', onUp);
-      el.addEventListener('pointercancel', onUp);
-    }
-
-    bindButton('btn-left', 'left');
-    bindButton('btn-right', 'right');
-    bindButton('btn-jump', 'jump');
-    bindButton('btn-attack', 'attack');
-    bindButton('btn-dash', 'dash');
   </script>
+  <script src="./content.js"></script>
   <script src="./game.js"></script>
 </body>
 </html>

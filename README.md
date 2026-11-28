@@ -1,80 +1,90 @@
-# 오피스 서바이버 (Office Survivor) MVP
+# 오피스 서바이버 v2 — 횡스크롤 직장 생활 어드벤처
 
-회사 생활 하소연을 AI가 2D 픽셀 보스전 스테이지로 바꿔 주는 PWA 게임입니다.
-「오피스 서바이버 AI 인수인계 문서」 섹션 2·4의 구조와 소스를 그대로 만들고, 검증 과정에서 발견한 게임 진행 불가 버그 2건만 최소 수정했습니다(아래 '수정 사항').
+회사 생활 하소연을 **전투 없는 횡스크롤 사무실 탐험 + 선택지 시뮬레이션**으로 바꾼 PWA 게임입니다.
+넓은 사무실을 좌우로 걸어 다니며 5개 구역의 이벤트를 만나고, 선택으로 **멘탈 · 신뢰도 · 업무**를
+바꿔 하루의 엔딩을 만듭니다. 현실 인증(컵 사진)은 스킵 치트가 아니라 오후 회의실의
+**히든 선택지를 여는 '카페인 방어막' 버프**입니다.
 
-## 바로 플레이 (백엔드 없이)
+## 바로 플레이
 
-- GitHub Pages: <https://adsobleproject.github.io/office-survivor/> (`main` 브랜치 `/docs` 폴더 배포)
-- 폴더를 아무 정적 서버로 열어도 됩니다: `python3 -m http.server 8000 --directory docs` → <http://localhost:8000>
-- AI 서버가 없으면 `game.js`가 브라우저 내장 **Mock 응답**으로 동작합니다(썰 입력 → 스테이지 생성, 사진 인증 → 즉시 클리어, 다음 스테이지 자동 생성). 이때 화면 왼쪽 아래에 `⚡ 오프라인 데모 (Mock)` 표시가 뜹니다.
-- 실제 Gemini 판정을 쓰려면 아래처럼 서버 모드로 실행하세요. 서버가 돌려준 400/500 JSON 에러는 Mock으로 숨기지 않고 화면에 그대로 표시됩니다.
+- GitHub Pages: <https://adsobleproject.github.io/office-survivor/> (`main` 브랜치 `/docs` 배포)
+- 로컬: `python3 -m http.server 8000 --directory docs` → <http://localhost:8000>
+- **외부 라이브러리·CDN·AI 서버가 없어도 그대로 동작합니다.** (렌더링 Canvas 2D, 시나리오는
+  브라우저 내 썰 엔진이 생성) Node 서버를 띄우고 `GEMINI_API_KEY`를 넣으면 AI가 썰을 더 풍부하게
+  재구성합니다.
 
-## 요구 사항
+## 하루의 구조
 
-- Node.js 18 이상 (서버가 내장 `fetch`로 Gemini REST API를 호출합니다)
-- 인터넷 연결 (Phaser 3를 jsDelivr CDN에서 불러옵니다)
+| 시각 | 구역 | 이벤트 |
+| --- | --- | --- |
+| 09:00 | 내 자리 | 출근 직후 메신저 42개 — 우선순위 3개 / 다 받기 / 어제 데이터부터 |
+| 10:30 | 탕비실 | 동료 수다 + 커피 — 5분 수다 / 테이크아웃 / **📷 실제 컵 인증 → 카페인 방어막** |
+| 14:00 | 회의실 | "느낌이 안 사네, 처음부터 다시 볼까?" — 수치 설득 / 시안 2개 / **☕ 히든(방어막 보유 시)** |
+| 17:10 | 복도 | 임원의 "잠깐 시간 괜찮지?" — 내일 1순위 / 10분 요약본 / 야근 각오 |
+| 18:00 | 엘리베이터 앞 | 하루 결산 → 스탯 조합으로 멀티 엔딩 |
 
-## 실행 방법 (로컬 PC)
-
-```bash
-cd office-survivor
-npm install
-npm start
-```
-
-브라우저에서 <http://localhost:3000> 접속.
-
-- `.env`가 없으면 자동으로 **Mock 모드**로 동작합니다. 키 없이도 스테이지 생성·현실 인증·다음 스테이지 루프를 전부 테스트할 수 있습니다.
-- 실제 AI 모드를 쓰려면 `.env` 파일(PORT, GEMINI_API_KEY)에 발급받은 키를 넣으세요. 모델은 `gemini-2.5-flash`입니다.
+- 창밖 하늘은 09:00 아침 → 14:00 한낮 → 17:10 노을 → 18:00 저녁으로 게임 시계에 맞춰 부드럽게 변합니다.
+- 구역은 시간 순서대로 열립니다. 아직 이르면 `🔒 10:30에 열림` 안내가 뜹니다.
+- 현실 인증은 **멘탈 +25 + 회의실 히든 선택지 해금**이고, 인증하지 않아도 다른 선택지로 진행할 수 있습니다.
+- 엔딩: `멘탈 방전 반차` · `영혼 가출 야근` · `카페인 방어막 완성` · `칼퇴의 달인` · `에이스 팀장님 인정` · `무난한 퇴근`
 
 ## 조작
 
 | 동작 | 키보드 | 모바일 |
 | --- | --- | --- |
-| 이동 | ← → | ◀ ▶ |
-| 점프(2단) | Space / ↑ | 점프 |
-| 반박(공격) | Z | 반박 |
-| 대시(무적 회피) | X | 대시 |
+| 이동 | ← → / A D (계속 걸으면 가속) | 화면 왼쪽 아래 ◀ ▶ |
+| 달리기 | Shift | – (자동 가속) |
+| 상호작용 | Space / E / Enter | 오른쪽 아래 `행동` (근처 이벤트에서 강조) |
+| 선택지 | 1 ~ 4 | 선택지 버튼 |
 
-상단 `📝 내 썰로 스테이지 생성` → 하소연 텍스트로 새 보스전, `📷 현실 인증 (즉시 클리어)` → 미션 사물 사진 인증으로 즉시 클리어, 클리어 후 `▶ STAGE n 자동 생성 및 도전` → 예측된 다음 스테이지.
+## 내 썰로 하루 만들기
+
+상단 `📝 내 썰로 하루`에 회사에서 있었던 일을 적으면, 그 상황이 **하루 4개 이벤트**로 재구성됩니다.
+
+- AI 서버(`POST /api/generate-day`, Gemini)가 있으면 그 응답을 사용합니다.
+- 없으면 브라우저의 썰 엔진(`content.js buildMockDay`)이 키워드(상사·무한 수정·마감·야근·고객·회의·동료·메신저…)를
+  뽑아 대사와 선택지 결과문을 바꿔 만듭니다. 생성 후 어떤 키워드가 반영됐는지 토스트로 알려 줍니다.
+- AI 응답이 스키마와 다르면 기본 하루 데이터로 자동 보정합니다(`normalizeDay`).
 
 ## 폴더 구조
 
 | 경로 | 설명 |
 | --- | --- |
-| `server.js` | Express 서버 + Gemini API 2개 엔드포인트(선택). `public/`을 정적 서빙 |
-| `public/` | 게임 원본 (`index.html`, `game.js`, `sw.js`, `manifest.json`, `data/stage1.json`, `icons/`) |
-| `docs/` | GitHub Pages 배포용 사본 — `public/`과 동일한 내용(상대 경로 `./`만 사용) |
+| `server.js` | Express 정적 서버 + Gemini API 3개 엔드포인트(선택) — `generate-stage`(v1 호환), `verify-photo`, `generate-day` |
+| `public/index.html` | HUD · 대화 패널 · 모달 · 인트로/엔딩 UI (모바일 844×390 대응 CSS) |
+| `public/content.js` | 구역 좌표, 기본 하루 시나리오, 엔딩 조건, 썰 엔진 |
+| `public/game.js` | 게임 루프 · 사무실 렌더러 · 이벤트/스탯/시간/엔딩 처리 |
+| `public/sw.js` | 서비스워커 (캐시 `office-survivor-v3`, 캐시 우선 + 백그라운드 갱신) |
+| `docs/` | GitHub Pages 배포용 사본 — `public/`과 동일 (`cp -a public/. docs/`) |
+
+## 검증 (headless Chromium)
+
+`public/`를 정적 서버로 띄워 모바일 844×390 / 데스크톱 1280×720에서 실제 키 입력·클릭으로
+내 자리 → 탕비실(현실 인증) → 회의실 → 복도 → 엘리베이터 엔딩까지 플레이했습니다.
+
+- JS `pageerror` **0건**
+- HUD(시각·멘탈·신뢰도·업무·버프·썰 버튼) 요소 겹침 0건, 잘림 0건, 화면 밖 이탈 0건 (모바일/데스크톱)
+- 선택지 패널·엔딩 카드가 뷰포트 안에 들어오고 스크롤 없이 버튼까지 도달
+- 4가지 루트로 엔딩 분기 확인: `칼퇴의 달인` / `에이스 팀장님 인정` / `멘탈 방전 반차` / `영혼 가출 야근`
+- 현실 인증(컵 사진) → `카페인 방어막` 획득 → 회의실 히든 선택지 활성화 확인
+- 썰 입력 → 키워드 반영된 하루 생성 → 첫 이벤트 대사에 원문 상황 반영 확인
+
+대표 스크린샷: `downloads/office-survivor-v2-preview.png`
 
 ## GitHub Pages 배포
 
-1. 이 폴더를 `main` 브랜치로 푸시합니다.
-2. 저장소 **Settings → Pages → Build and deployment**에서 Source `Deploy from a branch`, Branch `main`, Folder `/docs` 선택.
-3. 1~2분 뒤 <https://adsobleproject.github.io/office-survivor/> 에서 플레이. HTTPS라서 모바일 카메라 촬영과 홈 화면 설치(PWA)가 동작합니다.
+1. `main` 브랜치를 푸시합니다.
+2. 저장소 **Settings → Pages → Deploy from a branch**, Branch `main`, Folder `/docs`.
+3. `public/` 수정 후에는 `cp -a public/. docs/`로 `docs/`를 다시 맞춥니다.
 
-`public/`을 수정한 뒤에는 `cp -a public/. docs/`로 `docs/`를 다시 동기화하세요.
+기존 방문자는 `sw.js` 캐시 버전(`office-survivor-v3`)이 올라가면서 새 버전으로 교체됩니다.
+서비스워커가 캐시 우선이므로 첫 새로고침에서 갱신되고, 두 번째 로드에서 새 화면이 보입니다.
 
-## 수정 사항 (인수인계 문서 원본 대비)
+## v1 → v2 변경 요약
 
-검증 중 원본 코드로는 보스전이 성립하지 않는 문제 2건을 찾아 최소 수정했습니다.
-
-1. `public/game.js` — 보스가 바닥을 통과해 화면 아래로 가라앉아 플레이어 탄이 보스를 맞히지 못했습니다.
-   `this.boss.body.setImmovable(true);` 한 줄 제거 (정지한 바닥과 immovable 충돌체는 서로 밀어내지 않아 분리가 일어나지 않음).
-2. `public/game.js` — 보스 탄막 텍스트가 중력에 끌려 아래로 떨어져 플레이어에게 닿지 않았습니다.
-   `this.bossProjectiles.add(textObj)` 뒤에 `textObj.body.setAllowGravity(false);`가 오도록 순서를 바꿈 (그룹 `add()`가 중력 설정을 덮어씀).
-
-그리고 정적 호스팅(GitHub Pages) 대비로 다음을 추가했습니다.
-
-3. `public/game.js` — `postApi()` 추가: `/api/generate-stage`, `/api/verify-photo` 응답이 HTML 404/405/501이거나 네트워크 예외면 브라우저 Mock(`buildMockStage`, `buildMockPhotoResult`)으로 처리. 실제 서버의 400/500 JSON 에러는 그대로 표시.
-4. `public/index.html` — `#offline-badge`(Mock 동작 표시) 추가, 좁은 가로 화면에서 상단 버튼 축소.
-5. `public/manifest.json` — 외부 placeholder 아이콘 대신 `icons/icon-192.png`, `icons/icon-512.png` 사용, `scope` 추가.
-6. `public/sw.js` — 캐시 버전 `v2`, 새 버전 활성화 시 옛 캐시 삭제, GET만 캐시.
-7. `docs/` — 위 내용을 포함한 `public/` 사본.
-
-## 배포 메모
-
-- Render / Railway / Fly.io 등 Node 웹 서비스로 배포: Build `npm install`, Start `npm start`, 환경 변수 `GEMINI_API_KEY`. `PORT`는 플랫폼이 주는 값을 그대로 사용합니다.
-- GitHub Pages는 정적 호스팅이라 AI 판정 없이 Mock으로 동작합니다. 실제 AI를 쓰려면 Node 서버를 따로 띄우고 `game.js`의 API 경로를 그 주소로 바꿔야 합니다.
-- 모바일 카메라 촬영과 PWA 홈 화면 설치는 HTTPS에서만 동작합니다.
-- `.env`는 절대 커밋하지 마세요(`.gitignore`에 포함되어 있습니다).
+- 탄막 슈팅 보스전·점프·대시·반박 공격을 전부 제거하고 횡이동 탐험 + 선택지 시뮬레이션으로 교체
+- Phaser(CDN) 의존 제거 → Canvas 2D 자체 렌더러 (오프라인에서도 동작, 첫 로딩 가벼움)
+- 상단 HUD를 시각 + 멘탈/신뢰도/업무 3지표로 재구성, 하단은 이동 패드 + 행동 버튼 1개
+- 사진 인증을 '즉시 클리어 치트'에서 '카페인 방어막 버프 + 히든 선택지 해금'으로 변경
+- 하루 시나리오(4개 이벤트) 생성 API·클라이언트 썰 엔진·멀티 엔딩 추가
+- `sw.js` 캐시 `office-survivor-v3`, 문서(`docs/`) 동기화

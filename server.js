@@ -196,6 +196,72 @@ ${criteria}
   }
 });
 
+// 3. 회사 썰 -> 하루 시나리오(4개 이벤트) 생성 API (v2 횡스크롤 어드벤처)
+app.post('/api/generate-day', async (req, res) => {
+  const { storyText } = req.body || {};
+
+  if (!storyText || !String(storyText).trim()) {
+    return res.status(400).json({ error: '썰 텍스트를 입력해주세요.' });
+  }
+
+  // 키가 없으면 비워서 돌려준다 → 클라이언트의 썰 엔진(content.js buildMockDay)이 이어받는다
+  if (!GEMINI_API_KEY || GEMINI_API_KEY === 'your_gemini_api_key_here') {
+    return res.json({ use_client_fallback: true });
+  }
+
+  const prompt = `
+너는 직장인의 회사 하소연을 '하루 시나리오' 게임 데이터로 바꾸는 게임 디자이너다.
+사용자의 썰을 반영해 하루 4개 이벤트를 만든다. 전투는 없고, 선택으로 멘탈·신뢰도·업무가 바뀐다.
+
+[이벤트]
+- desk    (09:00 내 자리): 출근 직후 메신저·업무 확인
+- pantry  (10:30 탕비실): 동료와 수다 + 커피
+- meeting (14:00 회의실): 팀장님의 "느낌이 안 사네, 처음부터 다시 볼까?"
+- hall    (17:10 복도): 임원/타팀의 "잠깐 시간 괜찮지?" 급한 요청
+
+[규칙]
+1. desk의 첫 대사에는 사용자 썰의 구체적인 상황을 넣어라.
+2. 썰의 핵심 인물·사건(상사·고객·수정·마감·야근·동료 등)이 4개 이벤트에 자연스럽게 이어져야 한다.
+3. 각 이벤트 choices는 정확히 3개. 서로 트레이드오프가 있어야 한다(멘탈/신뢰도/업무가 한쪽만 오르지 않게).
+4. meeting의 3번째 선택지는 requires: "caffeine" 히든 선택지로 둔다. 카페인 방어막(현실 컵 인증) 보유 시에만 열린다.
+5. pantry의 3번째 선택지는 photo: true, buff: "caffeine", effects {mental:25, trust:3, work:2} 로 고정한다.
+6. effects 값은 -25 ~ +25 정수. label은 18자 이내, hint는 "업무 +14 · 신뢰 +6 · 멘탈 +5" 형식.
+7. resultTitle은 12자 이내, result는 2줄(\n) 이내의 현실적이고 유쾌한 한국어.
+8. 폭력·비하·실명 없이, 실제 사무실에서 있을 법한 말투로 쓴다.
+
+[출력 JSON]
+{
+  "title": "하루 제목",
+  "subtitle": "한 줄 요약",
+  "keywords": ["반영한 키워드", "..."],
+  "events": {
+    "desk": { "speaker": "09:02 · 내 자리", "lines": ["...", "..."], "choices": [
+      { "label": "...", "hint": "업무 +14 · 신뢰 +6 · 멘탈 +5", "effects": { "work": 14, "trust": 6, "mental": 5 }, "resultTitle": "...", "result": "..." } ] },
+    "pantry": { "speaker": "10:31 · 탕비실", "lines": ["..."], "choices": [ ... ] },
+    "meeting": { "speaker": "14:03 · 회의실", "lines": ["..."], "choices": [ ... ] },
+    "hall": { "speaker": "17:12 · 복도", "lines": ["..."], "choices": [ ... ] }
+  },
+  "elevator": { "speaker": "18:00 · 엘리베이터 앞", "lines": ["..."] }
+}
+`;
+
+  try {
+    const day = await callGeminiAPI({
+      contents: [
+        { role: 'user', parts: [{ text: `${prompt}\n\n[사용자 회사 썰]\n${String(storyText).slice(0, 2000)}` }] }
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.85
+      }
+    });
+    res.json(day);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '하루 시나리오 생성 중 오류가 발생했습니다.', detail: err.message });
+  }
+});
+
 app.listen(PORT, () => {
   const mode = (!GEMINI_API_KEY || GEMINI_API_KEY === 'your_gemini_api_key_here')
     ? 'MOCK 모드 (GEMINI_API_KEY 미설정)'
