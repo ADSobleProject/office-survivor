@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>오피스 서바이버 MVP</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#1a1a2e" />
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+    body { margin: 0; padding: 0; background: #111; overflow: hidden; font-family: 'Malgun Gothic', sans-serif; color: #fff; }
+    #game-container { width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; }
+
+    /* 상단 기능 버튼 */
+    .top-bar { position: fixed; top: 12px; right: 14px; z-index: 20; display: flex; gap: 8px; }
+    .top-btn {
+      color: #fff; border: 2px solid #fff; padding: 7px 12px;
+      font-weight: bold; font-size: 12px; border-radius: 6px; cursor: pointer;
+    }
+    #btn-story-input { background: #3f51b5; box-shadow: 0 3px 0 #1a237e; }
+    #btn-photo-bypass { background: #ff2e63; box-shadow: 0 3px 0 #900; }
+    .top-btn:active { transform: translateY(2px); box-shadow: none; }
+
+    /* 좁은 모바일 가로 화면에서는 상단 버튼을 줄여 보스 HP 바를 가리지 않게 */
+    @media (max-width: 900px) {
+      .top-bar { top: 8px; right: 10px; gap: 6px; }
+      .top-btn { font-size: 11px; padding: 5px 8px; }
+    }
+
+    /* 모바일 가상 패드 */
+    .pad-left { position: fixed; bottom: 18px; left: 18px; display: flex; gap: 14px; z-index: 20; }
+    .pad-right { position: fixed; bottom: 18px; right: 18px; display: flex; gap: 12px; z-index: 20; align-items: flex-end; }
+    .v-btn {
+      width: 58px; height: 58px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.18); border: 2px solid rgba(255, 255, 255, 0.5);
+      color: #fff; font-weight: bold; font-size: 14px;
+      display: flex; justify-content: center; align-items: center;
+    }
+    .v-btn.active { background: rgba(0, 255, 136, 0.5); transform: scale(0.94); }
+    .v-btn.attack { background: rgba(255, 193, 7, 0.35); border-color: #ffc107; }
+    .v-btn.dash { width: 48px; height: 48px; font-size: 12px; background: rgba(0, 188, 212, 0.35); border-color: #00bcd4; }
+
+    /* 공통 모달 */
+    .modal-overlay {
+      display: none; position: fixed; inset: 0; z-index: 50;
+      background: rgba(0, 0, 0, 0.85); justify-content: center; align-items: center; padding: 20px;
+    }
+    .modal-box {
+      background: #1e1e36; border: 2px solid #00ff88; border-radius: 10px;
+      max-width: 440px; width: 100%; padding: 20px; text-align: center;
+    }
+    .modal-box h3 { margin: 0 0 8px; color: #00ff88; }
+    .modal-box p { font-size: 13px; line-height: 1.5; color: #ddd; margin-bottom: 14px; }
+    .modal-box textarea {
+      width: 100%; height: 90px; padding: 10px; border-radius: 6px; border: 1px solid #555;
+      background: #111; color: #fff; font-size: 13px; resize: none; margin-bottom: 12px;
+      user-select: text; -webkit-user-select: text; touch-action: auto;
+    }
+    .modal-actions { display: flex; gap: 10px; justify-content: center; }
+    .btn-action { padding: 10px 16px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; }
+    .btn-primary { background: #00ff88; color: #111; }
+    .btn-cancel { background: #555; color: #fff; }
+    .status-msg { margin-top: 10px; font-size: 13px; color: #ffc107; min-height: 20px; }
+
+    /* 오프라인 데모 표시 (백엔드 없이 Mock으로 동작 중일 때만 보임) */
+    #offline-badge {
+      display: none; position: fixed; bottom: 88px; left: 14px; z-index: 20;
+      background: rgba(255, 193, 7, 0.16); border: 1px solid #ffc107; color: #ffc107;
+      font-size: 11px; font-weight: bold; padding: 5px 9px; border-radius: 6px;
+      max-width: 60vw;
+    }
+
+    /* 다음 스테이지 플로팅 버튼 */
+    #btn-next-stage {
+      display: none; position: fixed; bottom: 95px; left: 50%; transform: translateX(-50%);
+      z-index: 30; background: #00ff88; color: #111; border: 2px solid #fff;
+      padding: 12px 22px; font-size: 14px; font-weight: bold; border-radius: 8px; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <div class="top-bar">
+    <button class="top-btn" id="btn-story-input">📝 내 썰로 스테이지 생성</button>
+    <button class="top-btn" id="btn-photo-bypass">📷 현실 인증 (즉시 클리어)</button>
+  </div>
+
+  <button id="btn-next-stage">▶ AI가 예측한 다음 스테이지 도전</button>
+  <div id="offline-badge"></div>
+
+  <div class="pad-left">
+    <div class="v-btn" id="btn-left">◀</div>
+    <div class="v-btn" id="btn-right">▶</div>
+  </div>
+
+  <div class="pad-right">
+    <div class="v-btn dash" id="btn-dash">대시</div>
+    <div class="v-btn attack" id="btn-attack">반박</div>
+    <div class="v-btn" id="btn-jump">점프</div>
+  </div>
+
+  <!-- 내 회사 썰 입력 모달 -->
+  <div class="modal-overlay" id="story-modal">
+    <div class="modal-box">
+      <h3>📝 오늘 회사에서 무슨 일이 있었나요?</h3>
+      <p>겪었던 힘든 일이나 AI에게 털어놓았던 메모리를 붙여넣으면, 나만의 보스전 스테이지로 즉시 변환합니다.</p>
+      <textarea id="story-textarea" placeholder="예: 금요일 5시에 팀장님이 갑자기 디자인 느낌을 처음부터 다시 잡자고 하셨다..."></textarea>
+      <div class="modal-actions">
+        <button class="btn-action btn-primary" id="btn-generate-stage">스테이지 생성</button>
+        <button class="btn-action btn-cancel" id="btn-close-story">닫기</button>
+      </div>
+      <div class="status-msg" id="story-status"></div>
+    </div>
+  </div>
+
+  <!-- 현실 사진 인증 모달 -->
+  <div class="modal-overlay" id="photo-modal">
+    <div class="modal-box">
+      <h3 id="mission-title">미션 불러오는 중...</h3>
+      <p id="mission-desc"></p>
+      <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;" />
+      <div class="modal-actions">
+        <button class="btn-action btn-primary" id="btn-open-camera">사진 찍기 / 선택</button>
+        <button class="btn-action btn-cancel" id="btn-close-photo">전투로 복귀</button>
+      </div>
+      <div class="status-msg" id="photo-status"></div>
+    </div>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    window.virtualInput = { left: false, right: false, jump: false, attack: false, dash: false };
+
+    function bindButton(id, key) {
+      const el = document.getElementById(id);
+      const onDown = (e) => { e.preventDefault(); window.virtualInput[key] = true; el.classList.add('active'); };
+      const onUp = (e) => { e.preventDefault(); window.virtualInput[key] = false; el.classList.remove('active'); };
+      el.addEventListener('pointerdown', onDown);
+      el.addEventListener('pointerup', onUp);
+      el.addEventListener('pointerleave', onUp);
+      el.addEventListener('pointercancel', onUp);
+    }
+
+    bindButton('btn-left', 'left');
+    bindButton('btn-right', 'right');
+    bindButton('btn-jump', 'jump');
+    bindButton('btn-attack', 'attack');
+    bindButton('btn-dash', 'dash');
+  </script>
+  <script src="./game.js"></script>
+</body>
+</html>

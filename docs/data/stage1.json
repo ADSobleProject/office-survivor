@@ -1,0 +1,40 @@
+{
+  "stage_meta": {
+    "stage_number": 1,
+    "source_type": "real_memory",
+    "theme_preset": "office_night_overtime",
+    "bgm_preset": "8bit_urgent_boss"
+  },
+  "narrative": {
+    "stage_title": "금요일 오후 5시의 전면 수정",
+    "intro_dialogue": "다 좋은데, 뭔가 느낌이 안 사네? 처음부터 다시 볼까?",
+    "clear_dialogue_combat": "논리적인 반박에 보스가 말문을 잃고 자리를 피했습니다.",
+    "clear_dialogue_photo": "현실 방어 완료! 멘탈을 지킨 당신의 완벽한 승리입니다."
+  },
+  "boss": {
+    "name": "결재판의 망령",
+    "sprite_preset": "boss_suit_glasses",
+    "max_hp": 100,
+    "patterns": {
+      "projectile_texts": [
+        "느낌적인 느낌으로",
+        "오늘 퇴근 전까지",
+        "원래 안이 더 나은데?",
+        "이거 금방 하잖아"
+      ],
+      "aoe_warning_text": "갑작스러운 긴급 회의 소집",
+      "enrage_dialogue": "주말에 잠깐만 확인하면 되겠네!"
+    }
+  },
+  "real_life_mission": {
+    "title": "카페인 방어막 전개",
+    "description": "멘탈을 지키기 위해 책상 위 커피(또는 음료)나 '퇴근한다'고 적은 포스트잇을 찍어 올리세요.",
+    "validation_criteria": "A photo of a coffee cup, beverage bottle, or a sticky note with handwritten text on a desk or in hand.",
+    "skip_reward_bonus": "멘탈 방어력 +10"
+  },
+  "next_stage_hypothesis": {
+    "predicted_title": "월요일 아침의 '그거 어떻게 됐어?'",
+    "predicted_context": "금요일 수정을 넘겼지만, 월요일 출근하자마자 또 다른 시안을 요구할 가능성이 높습니다.",
+    "trigger_prompt_seed": "월요일 오전 출근 직후, 지난주 수정본에 대해 새로운 아이디어를 덧붙이려는 상황"
+  }
+}
