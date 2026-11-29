@@ -905,6 +905,155 @@ window.OFFICE_CONTENT = (function () {
     };
   }
 
+  /* ==========================================================================
+   * 팀원 3인 컨디션 (v4)
+   *   - 선택 플래그에 따라 각 팀원의 컨디션이 오르내린다.
+   *   - 70↑ 양호 / 40~69 지침 / 40미만 위기
+   * ========================================================================*/
+  const CREW_START = { lee: 72, kim: 56, park: 66 };
+
+  const CREW_META = [
+    { id: 'lee',  name: '이 주임', short: '이', role: '기획·운영', zone: 'teamA' },
+    { id: 'kim',  name: '김 주임', short: '김', role: '디자인 · 입사 3주차', zone: 'pantry' },
+    { id: 'park', name: '박 대리', short: '박', role: '현장·발주', zone: 'teamB' }
+  ];
+
+  /* 플래그 → 팀원별 컨디션 변화 */
+  const MOOD_BY_FLAG = {
+    sharePlan:      { lee: 3, kim: 3, park: 3 },
+    soloStart:      { lee: -4, kim: -5, park: -3 },
+    askTarget:      { lee: 1, park: 1 },
+    delegateBanner: { lee: 12, kim: 3 },
+    soloBanner:     { lee: -10, kim: -2 },
+    vagueBanner:    { lee: -12, kim: -4 },
+    listenKim:      { kim: 14, lee: 2 },
+    skipKim:        { kim: -12 },
+    dataMeeting:    { park: 2 },
+    teamReport:     { lee: 6, kim: 6, park: 6 },
+    soloOrder:      { park: -6 },
+    trustPark:      { park: 12 },
+    postpone:       { park: -9 },
+    coachGood:      { lee: 13, kim: 4 },
+    redoSelf:       { lee: -9, kim: -2 },
+    teamStandard:   { lee: 8, kim: 7, park: 4 },
+    honestFeedback: { lee: 7 },
+    softFeedback:   { lee: 1 },
+    takeOver:       { lee: -13, kim: -3 },
+    careKim:        { kim: 15, park: 3 },
+    pushKim:        { kim: -11 },
+    coverTeam:      { lee: 5, kim: 5, park: 5 },
+    planMeeting:    { lee: 3, park: 3 },
+    fixSite:        { park: -3 },
+    empowerPark:    { park: 13 },
+    pushMorning:    { park: -8, lee: -3 },
+    finalBrief:     { lee: 6, kim: 5, park: 4 },
+    finalSolo:      { lee: -6, kim: -6, park: -6 },
+    preBrief:       { park: 1 },
+    praiseLee:      { lee: 14 },
+    recountLee:     { lee: -8 },
+    relayLee:       { lee: 7, park: 3 },
+    smallTalk:      { kim: 13 },
+    skipTalk:       { kim: -7 },
+    shareCredit:    { lee: 10, kim: 10, park: 10 },
+    creditSelf:     { lee: -15, kim: -15, park: -15 },
+    sendHome:       { park: 8, lee: 4, kim: 4 },
+    dinner:         { lee: 7, kim: 7, park: 7 },
+    soloClose:      { park: -4, kim: -3 },
+    miniProofPass:  { lee: 6, kim: 4 },
+    miniProofFail:  { lee: -6, kim: -5 },
+    miniTimingPass: { park: 3, lee: 3 },
+    miniTimingFail: { park: -5, lee: -3 }
+  };
+
+  /* ==========================================================================
+   * 돌발 카톡 / 메일 (구역 이동 시 톡 튀어나오는 알림)
+   * ========================================================================*/
+  const PING = {
+    0: {
+      teamA:  { icon: '💬', from: '김 주임', text: '팀장님, 어제 안내물 파일 다시 열어볼까요?' },
+      pantry: { icon: '💬', from: '박 대리', text: '핫팩 발주 단가표 다시 받았습니다. 6시 마감이요.' },
+      meeting:{ icon: '✉️', from: '본사 지원팀', text: '시식회 신청 현황 공유 요청 — 오늘 중 회신 부탁' },
+      teamB:  { icon: '💬', from: '인플루언서 담당', text: '방문 시각 오전 11시로 잡을 수 있을까요?' }
+    },
+    1: {
+      myDesk: { icon: '✉️', from: '인쇄소', text: '어제 보내주신 파일 재확인 부탁드립니다.' },
+      teamA:  { icon: '💬', from: '이 주임', text: '사이즈 확인… 아직 보류 중이네요. 다시 볼게요.' },
+      pantry: { icon: '💬', from: '김 주임', text: '컵라면 하나 두고 갔습니다. 드세요.' },
+      meeting:{ icon: '✉️', from: '본사 지원팀', text: '42/150 — 오늘 중 회수 계획 부탁드립니다.' },
+      teamB:  { icon: '💬', from: '박 대리', text: '핫팩 절반만 입고됐습니다. 확인 필요해요.' }
+    },
+    2: {
+      myDesk: { icon: '💬', from: '이 주임', text: '오늘 반차입니다. 리허설 순서표 남겨뒀어요.' },
+      teamA:  { icon: '💬', from: '박 대리', text: '현장 도착했습니다. 게시대 상태 확인 중이에요.' },
+      pantry: { icon: '💬', from: '김 주임', text: '컵 씻어뒀어요. 오늘 5분은 진짜 쉬세요.' },
+      meeting:{ icon: '✉️', from: '부대표 비서', text: '1장 보고, 오늘 4시까지 부탁드립니다.' },
+      teamB:  { icon: '💬', from: '박 대리', text: '게시대 사진 올립니다. 배너 제 크기로 걸렸어요.' }
+    }
+  };
+
+  /* ==========================================================================
+   * 10초 미니액션 데이터
+   *   pick  : 카드 중 잘못된 1장 찾기 (오탈자·수량 검수)
+   *   gauge : 움직이는 게이지의 초록 구간에 맞춰 탭 (보고 타이밍)
+   * ========================================================================*/
+  const MINI = {
+    proof: {
+      kind: 'pick',
+      title: '시안·발주 검수 — 틀린 카드 1장을 찾아라',
+      desc: '8초 안에 잘못된 카드 1장을 터치하면 통과. 놓쳐도 게임은 끝나지 않지만, 팀과 신뢰에 흠이 남습니다.',
+      seconds: 8,
+      decks: [
+        {
+          why: '예약 150명 기준이면 명찰은 여유분 포함 24개입니다. 240개는 자릿수 실수 — 인쇄비가 열 배로 나갑니다.',
+          cards: [
+            { tag: '발주서', text: '명찰 240개', bad: true },
+            { tag: '발주서', text: '핫팩 1,000개', bad: false },
+            { tag: '발주서', text: '안내물 300부', bad: false },
+            { tag: '발주서', text: '원두 5kg', bad: false }
+          ]
+        },
+        {
+          why: '“할인율 90%”는 900원짜리를 90원에 파는 말입니다. 900원 할인을 의도했다면 10% 할인으로 적어야 합니다.',
+          cards: [
+            { tag: '배너 시안', text: '대표 메뉴 2종', bad: false },
+            { tag: '배너 시안', text: '할인율 90%', bad: true },
+            { tag: '배너 시안', text: '게시대 세로 180cm', bad: false },
+            { tag: '배너 시안', text: '배너 3종 출력', bad: false }
+          ]
+        },
+        {
+          why: '11월은 30일까지입니다. 32일은 존재하지 않는 날짜 — 신청 링크가 마감일에 열리지 않습니다.',
+          cards: [
+            { tag: '안내 문자', text: '시식회 12월 4일 금요일', bad: false },
+            { tag: '안내 문자', text: '선착순 150명', bad: false },
+            { tag: '안내 문자', text: '신청 마감 11월 32일', bad: true },
+            { tag: '안내 문자', text: '문의 070-0000-0000', bad: false }
+          ]
+        },
+        {
+          why: '1,200원 × 300개는 360,000원입니다. 36,000원은 자릿수가 하나 빠졌습니다 — 정산이 그대로 틀어집니다.',
+          cards: [
+            { tag: '정산표', text: '단가 1,200원 × 300 = 36,000원', bad: true },
+            { tag: '정산표', text: '배송비 3,000원 별도', bad: false },
+            { tag: '정산표', text: '부가세 포함 금액', bad: false },
+            { tag: '정산표', text: '입금 기한 12월 10일', bad: false }
+          ]
+        }
+      ]
+    },
+    gauge: {
+      kind: 'gauge',
+      title: '부대표님 보고 타이밍 — 핵심 숫자에 맞춰 탭',
+      desc: '게이지가 초록 구간(핵심 숫자)을 지날 때 [보고하기!]. 3번 중 2번 성공하면 회의가 짧아집니다.',
+      rounds: 3,
+      need: 2,
+      speed: 0.62,
+      zoneLeft: 0.52,
+      zoneWidth: 0.17,
+      labels: ['지난 회차 78명', '이번 주 42명', '금요일 110명 예상']
+    }
+  };
+
   return {
     WORLD_WIDTH: WORLD_WIDTH,
     ZONES: ZONES,
@@ -915,6 +1064,11 @@ window.OFFICE_CONTENT = (function () {
     EARLY: EARLY,
     teamOutcome: teamOutcome,
     effHint: effHint,
-    buildMockDay: buildMockDay
+    buildMockDay: buildMockDay,
+    CREW_START: CREW_START,
+    CREW_META: CREW_META,
+    MOOD_BY_FLAG: MOOD_BY_FLAG,
+    PING: PING,
+    MINI: MINI
   };
 })();

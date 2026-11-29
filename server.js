@@ -196,7 +196,7 @@ ${criteria}
   }
 });
 
-// 3. 회사 썰 -> 하루 시나리오(5개 구역) 생성 API (v3 팀장 시점)
+// 3. 회사 썰 -> 하루 시나리오(5개 구역) 생성 API (팀장 시점 · v4 UI 연동)
 app.post('/api/generate-day', async (req, res) => {
   const { storyText } = req.body || {};
 

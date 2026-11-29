@@ -1,11 +1,15 @@
 /* ============================================================================
- * 오피스 서바이버 v3 — 팀장 시점 · 3일 연속 스토리
+ * 오피스 서바이버 v4 — 팀장 시점 · 3일 연속 스토리 + 연출/미니액션/도감
  *
  *   전투 없음. 넓은 사무실을 좌우로 걸어 다니며 6개 구역(내 자리 → 팀원 자리 A →
  *   탕비실 → 회의실 → 복도·자판기 → 엘리베이터)의 사건을 만난다. 주인공은
  *   외식 프랜차이즈 본사 마케팅 팀장. 위(부대표)와 아래(팀원), 외부(매장·인플루언서)
  *   사이에서 선택으로 '내 멘탈 · 팀워크 · 임원 신뢰'를 움직이고 1일차 → 2일차 →
  *   3일차가 이어진다. 2·3일차 사건은 1일차 선택의 결과로 달라진다.
+ *
+ *   v4 추가: Web Audio 신디사이저 효과음(외부 파일 0) / 팀원 3인 실시간 컨디션 /
+ *   10초 미니액션 2종(오탈자 검수 · 보고 타이밍) / 플로팅 스탯·화면 흔들림·
+ *   콘페티 / 돌발 카톡·메일 카드 / 엔딩 도감(localStorage) / 팀워크 상한 밸런싱.
  *
  *   현실 인증(컵 사진)은 스킵 치트가 아니라 회의실 히든 선택지를 여는
  *   '카페인 방어막' 버프이며, 진행 상태는 localStorage에 저장된다.
@@ -29,8 +33,21 @@
   const START = C.START;
   const ELEVATOR_INDEX = ZONES.length - 1;
   const EVENT_KEYS = ZONES.slice(0, ELEVATOR_INDEX).map((z) => z.id);
-  const SAVE_KEY = 'office-survivor.v3.save';
+  const SAVE_KEY = 'office-survivor.v4.save';
+  const SAVE_KEY_OLD = 'office-survivor.v3.save';
+  const COL_KEY = 'office-survivor.v4.collection';
   const STAT_KEYS = ['mental', 'team', 'trust'];
+
+  /* 팀워크가 2일차 중반에 100에 붙던 v3 문제를 잡는 상한 곡선.
+     일정 수치를 넘으면 같은 선택의 이득이 깎인다 → 사흘 내내 오르내림. */
+  const CAPS = {
+    mental: [[72, 0.6]],
+    team: [[62, 0.55], [76, 0.3]],
+    trust: [[78, 0.6]]
+  };
+
+  /* 10초 미니액션이 삽입되는 지점 (일차:구역) */
+  const MINI_AT = { '0:teamA': 'proof', '1:meeting': 'gauge' };
   const OPEN_MSG = {
     myDesk: '내 자리에서 하루를 연다',
     teamA: '팀원 자리, 오늘의 배분',
@@ -46,6 +63,171 @@
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const lerp = (a, b, t) => a + (b - a) * t;
   const $ = (id) => document.getElementById(id);
+
+  /* ==========================================================================
+   * 0-1. 사운드 — Web Audio 신디사이저 (오디오 파일 0개)
+   *   첫 사용자 터치/키 입력에서 unlock + resume. 음소거는 localStorage에 저장.
+   * ========================================================================*/
+  const SND = (function () {
+    const MUTE_KEY = 'office-survivor.v4.muted';
+    let ctx = null, master = null, noiseBuf = null, unlocked = false;
+    let muted = false;
+    try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch (e) {}
+
+    function ac() {
+      if (ctx) return ctx;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try {
+        ctx = new AC();
+        master = ctx.createGain();
+        master.gain.value = 0.2;
+        master.connect(ctx.destination);
+      } catch (e) { ctx = null; }
+      return ctx;
+    }
+    function ok() { return unlocked && !muted && !!ac() && ctx.state !== 'closed'; }
+
+    function tone(freq, dur, o) {
+      if (!ok()) return;
+      o = o || {};
+      try {
+        const c = ctx, t = c.currentTime + (o.delay || 0);
+        const osc = c.createOscillator();
+        const g = c.createGain();
+        osc.type = o.type || 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        if (o.to) osc.frequency.exponentialRampToValueAtTime(Math.max(30, o.to), t + dur);
+        const vol = o.vol == null ? 0.5 : o.vol;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.02, dur * 0.35));
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(g); g.connect(master);
+        osc.start(t); osc.stop(t + dur + 0.03);
+      } catch (e) {}
+    }
+    function noise(dur, o) {
+      if (!ok()) return;
+      o = o || {};
+      try {
+        const c = ctx;
+        if (!noiseBuf) {
+          const len = Math.floor(c.sampleRate * 0.4);
+          noiseBuf = c.createBuffer(1, len, c.sampleRate);
+          const d = noiseBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        }
+        const t = c.currentTime + (o.delay || 0);
+        const src = c.createBufferSource();
+        src.buffer = noiseBuf;
+        const f = c.createBiquadFilter();
+        f.type = o.type || 'bandpass';
+        f.frequency.value = o.freq || 900;
+        f.Q.value = o.q || 1;
+        const g = c.createGain();
+        g.gain.setValueAtTime(o.vol == null ? 0.12 : o.vol, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        src.connect(f); f.connect(g); g.connect(master);
+        src.start(t); src.stop(t + dur + 0.02);
+      } catch (e) {}
+    }
+
+    const api = {
+      unlock() {
+        unlocked = true;
+        const c = ac();
+        if (c && c.state === 'suspended') { try { c.resume(); } catch (e) {} }
+      },
+      isMuted: () => muted,
+      setMuted(v) {
+        muted = !!v;
+        try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) {}
+        if (!muted) api.unlock();
+      },
+      click() { tone(680, 0.055, { type: 'square', vol: 0.13 }); },
+      step(run) { noise(0.06, { vol: run ? 0.075 : 0.045, freq: run ? 760 : 560, q: 1.6 }); },
+      ping() { tone(988, 0.1, { vol: 0.3 }); tone(1319, 0.17, { vol: 0.26, delay: 0.085 }); },
+      mail() { tone(880, 0.09, { type: 'triangle', vol: 0.24 }); tone(660, 0.14, { type: 'triangle', vol: 0.2, delay: 0.1 }); },
+      coffee() { noise(0.42, { vol: 0.1, freq: 1100, q: 2 }); tone(220, 0.5, { to: 560, vol: 0.22 }); },
+      up() { [523, 659, 784].forEach((f, i) => tone(f, 0.11, { type: 'triangle', vol: 0.24, delay: i * 0.055 })); },
+      down() { [392, 311, 247].forEach((f, i) => tone(f, 0.15, { type: 'triangle', vol: 0.22, delay: i * 0.07 })); },
+      good() { tone(784, 0.09, { type: 'triangle', vol: 0.26 }); tone(1046, 0.15, { type: 'triangle', vol: 0.28, delay: 0.08 }); },
+      bad() { tone(233, 0.16, { type: 'sawtooth', vol: 0.16 }); tone(155, 0.22, { type: 'sawtooth', vol: 0.14, delay: 0.11 }); },
+      tick() { tone(1180, 0.03, { type: 'square', vol: 0.08 }); },
+      crisis() { for (let i = 0; i < 3; i++) tone(178, 0.11, { type: 'square', vol: 0.15, delay: i * 0.17 }); },
+      fanfare() {
+        const seq = [[523, 0], [659, 0.12], [784, 0.24], [1046, 0.38]];
+        seq.forEach((s) => tone(s[0], 0.4, { type: 'triangle', vol: 0.22, delay: s[1] }));
+        tone(392, 0.85, { type: 'sine', vol: 0.16, delay: 0.38 });
+      }
+    };
+    return api;
+  })();
+
+  /* ==========================================================================
+   * 0-2. FX — 플로팅 스탯 · 화면 흔들림 · 엔딩 콘페티
+   * ========================================================================*/
+  const FX = {
+    floaters: [],
+    shakeT: 0, shakeDur: 0, shakeMag: 0,
+    confetti: [], fxOn: false,
+    addFloat(worldX, y, text, color, big) {
+      FX.floaters.push({ x: worldX, y: y, text: text, color: color, life: 0, max: big ? 1.5 : 1.15, big: !!big });
+      if (FX.floaters.length > 14) FX.floaters.shift();
+    },
+    shake(mag, dur) {
+      FX.shakeMag = Math.max(FX.shakeMag, mag);
+      FX.shakeDur = Math.max(FX.shakeT, dur);
+      FX.shakeT = Math.max(FX.shakeT, dur);
+    },
+    update(dt) {
+      for (let i = FX.floaters.length - 1; i >= 0; i--) {
+        const f = FX.floaters[i];
+        f.life += dt;
+        if (f.life >= f.max) FX.floaters.splice(i, 1);
+      }
+      if (FX.shakeT > 0) {
+        FX.shakeT = Math.max(0, FX.shakeT - dt);
+        if (FX.shakeT === 0) FX.shakeMag = 0;
+      }
+      for (let i = FX.confetti.length - 1; i >= 0; i--) {
+        const p = FX.confetti[i];
+        p.vy += 520 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.rot += p.vr * dt;
+        p.life += dt;
+        if (p.y > view.h + 40 || p.life > 6) FX.confetti.splice(i, 1);
+      }
+    },
+    offset() {
+      if (FX.shakeT <= 0 || !FX.shakeMag) return { x: 0, y: 0 };
+      const k = FX.shakeT / (FX.shakeDur || 1);
+      const m = FX.shakeMag * k;
+      return { x: Math.sin(tNow * 90) * m, y: Math.cos(tNow * 71) * m * 0.7 };
+    }
+  };
+
+  const FX_COLORS = ['#ffd166', '#6cf3a4', '#7cc4ff', '#ff9db3', '#c9a0ff', '#fff3b0'];
+  function confettiBurst(count) {
+    const n = count || 110;
+    for (let i = 0; i < n; i++) {
+      FX.confetti.push({
+        x: view.w * (0.1 + Math.random() * 0.8),
+        y: -20 - Math.random() * view.h * 0.5,
+        vx: (Math.random() - 0.5) * 150,
+        vy: 40 + Math.random() * 130,
+        w: 5 + Math.random() * 7,
+        h: 3 + Math.random() * 5,
+        rot: Math.random() * Math.PI,
+        vr: (Math.random() - 0.5) * 11,
+        color: FX_COLORS[i % FX_COLORS.length],
+        life: Math.random() * 0.5
+      });
+    }
+    const fx = $('fx');
+    if (fx) { fx.classList.add('on'); FX.fxOn = true; }
+  }
 
   /* ==========================================================================
    * 0. 상태
@@ -66,7 +248,10 @@
     endingId: null,
     early: null,
     isCustom: false,
-    pendingSave: null
+    pendingSave: null,
+    crew: Object.assign({}, C.CREW_START),
+    miniDone: {},
+    lastMini: null
   };
 
   const player = { x: 300, dir: 1, walk: 0, moving: false, running: false, hold: 0 };
@@ -92,6 +277,22 @@
     view.scale = h / DESIGN_H;          // 세로를 540 논리 단위로 고정
     view.w = w / view.scale;            // 화면 비율에 따라 보이는 가로 폭이 달라진다
     view.h = DESIGN_H;
+    syncHudHeight();
+    const fx = $('fx');
+    if (fx) {
+      fx.width = Math.round(w * dpr);
+      fx.height = Math.round(h * dpr);
+      fx.style.width = w + 'px';
+      fx.style.height = h + 'px';
+    }
+  }
+
+  /* HUD 높이를 CSS 변수로 내려 힌트·토스트가 겹치지 않게 한다 */
+  function syncHudHeight() {
+    const hud = $('hud');
+    if (!hud) return;
+    const h = Math.round(hud.getBoundingClientRect().height) + 4;
+    document.documentElement.style.setProperty('--hud-h', h + 'px');
   }
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 120));
@@ -142,7 +343,34 @@
     dsStats: $('ds-stats'),
     dsNight: $('ds-night'),
     dsComment: $('ds-comment'),
-    dsNext: $('btn-nextday')
+    dsNext: $('btn-nextday'),
+    dsCrew: $('ds-crew'),
+    soundBtn: $('btn-sound'),
+    introSound: $('btn-intro-sound'),
+    colBtn: $('btn-col'),
+    hudColCount: $('hud-col-count'),
+    introCol: $('btn-intro-col'),
+    introColCount: $('intro-col-count'),
+    endCol: $('btn-end-col'),
+    kToast: $('ktoast'),
+    ktIcon: $('kt-icon'),
+    ktFrom: $('kt-from'),
+    ktText: $('kt-text'),
+    mini: $('mini'),
+    miniTitle: $('mini-title'),
+    miniTimer: $('mini-timer'),
+    miniFill: $('mini-fill'),
+    miniDesc: $('mini-desc'),
+    miniRounds: $('mini-rounds'),
+    miniCards: $('mini-cards'),
+    miniGauge: $('mini-gauge'),
+    miniTap: $('mini-tap'),
+    miniStatus: $('mini-status'),
+    mgZone: $('mg-zone'),
+    mgMarker: $('mg-marker'),
+    collection: $('collection'),
+    colCount: $('col-count'),
+    colGrid: $('col-grid')
   };
 
   function setPadsVisible(v) {
@@ -169,7 +397,134 @@
       ui.vals[k].textContent = v;
     }
     ui.buff.classList.toggle('hidden', !state.caffeine);
+    renderCrew(false);
   }
+
+  /* ---------------- 팀원 3인 컨디션 ---------------- */
+  const CREW = C.CREW_META;
+  function crewLevel(v) { return v >= 70 ? 'ok' : v >= 40 ? 'mid' : 'bad'; }
+  function crewWord(v) { return v >= 70 ? '양호' : v >= 40 ? '지침' : '위기'; }
+
+  function renderCrew(bumpId) {
+    for (const m of CREW) {
+      const el = document.querySelector('.tm[data-who="' + m.id + '"]');
+      if (!el) continue;
+      const v = Math.round(state.crew[m.id]);
+      const lv = crewLevel(v);
+      el.dataset.lv = lv;
+      const bar = el.querySelector('.tm-bar > i');
+      bar.style.width = clamp(v, 0, 100) + '%';
+      bar.style.background = lv === 'ok' ? '#46d67d' : lv === 'mid' ? '#ffb454' : '#ff6b8a';
+      el.querySelector('.tm-state').textContent = crewWord(v);
+      el.title = m.name + ' · ' + m.role + ' · 컨디션 ' + v;
+      if (bumpId === m.id) {
+        el.classList.remove('bump');
+        void el.offsetWidth;
+        el.classList.add('bump');
+        setTimeout(() => el.classList.remove('bump'), 480);
+      }
+    }
+  }
+
+  /* 팀원 컨디션 가산은 상한과 가까울수록 더디게 (양호가 쉽게 포화되지 않도록) */
+  function crewAdd(id, d) {
+    if (!d) return;
+    let v = d;
+    if (d > 0) {
+      const cur = state.crew[id];
+      if (cur >= 94) v = d * 0.25;
+      else if (cur >= 84) v = d * 0.5;
+    }
+    state.crew[id] = clamp(state.crew[id] + v, 0, 100);
+  }
+
+  /* 플래그 하나로 팀원 컨디션을 움직인다 */
+  function applyMoodFlag(name) {
+    const mood = C.MOOD_BY_FLAG[name];
+    if (!mood) return;
+    for (const id in mood) crewAdd(id, mood[id]);
+  }
+
+  /* 팀워크가 크게 움직인 선택은 세 사람 모두에게 스며든다 */
+  function diffuseTeam(teamD) {
+    if (!teamD || Math.abs(teamD) < 5) return;
+    const bump = teamD > 0 ? 2 : -3;
+    for (const m of CREW) crewAdd(m.id, bump);
+  }
+
+  function crewCrisisCheck() {
+    for (const m of CREW) {
+      const v = Math.round(state.crew[m.id]);
+      if (v < 32 && !state.flags['crisis_' + m.id]) {
+        state.flags['crisis_' + m.id] = true;
+        SND.crisis();
+        toast('💦 ' + m.name + ' 컨디션 위기 — ' + m.role + ' 쪽을 한 번 봐주자', 3000);
+      }
+    }
+  }
+
+  function setFlag(name, statDiff) {
+    if (name) {
+      state.flags[name] = true;
+      applyMoodFlag(name);
+    }
+    diffuseTeam(statDiff && statDiff.team);
+    crewCrisisCheck();
+    renderCrew();
+  }
+
+  /* 선택지 힌트 — 상한 곡선을 반영한 실제 예상 증감을 보여준다 */
+  function hintFor(ch) {
+    const parts = [];
+    for (const k of STAT_KEYS) {
+      const raw = Number(ch.effects && ch.effects[k]) || 0;
+      if (!raw) continue;
+      let d = projectDelta(k, raw);
+      const cur = Math.round(state.stats[k]);
+      if (d > 0) d = Math.min(d, Math.max(0, 100 - cur));
+      else if (d < 0) d = Math.max(d, -cur);
+      if (!d) continue;
+      parts.push(statLabel(k) + ' ' + (d > 0 ? '+' : '') + d);
+    }
+    return parts.join(' · ') || '변화 없음';
+  }
+
+  function crewRowsHtml() {
+    return CREW.map((m) => {
+      const v = Math.round(state.crew[m.id]);
+      const lv = crewLevel(v);
+      const color = lv === 'ok' ? '#46d67d' : lv === 'mid' ? '#ffb454' : '#ff6b8a';
+      return '<div class="et-row crew-line"><b>' + m.name + '</b>' +
+        '<span class="cb"><i style="width:' + clamp(v, 0, 100) + '%;background:' + color + '"></i></span>' +
+        '<span class="cs" style="color:' + color + '">' + crewWord(v) + '</span></div>';
+    }).join('');
+  }
+
+  /* ---------------- 사운드 토글 ---------------- */
+  function syncSoundBtn() {
+    const m = SND.isMuted();
+    if (ui.soundBtn) {
+      ui.soundBtn.textContent = m ? '🔇' : '🔊';
+      ui.soundBtn.classList.toggle('off', m);
+      ui.soundBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+      ui.soundBtn.setAttribute('aria-label', m ? '소리 켜기' : '소리 끄기');
+    }
+    if (ui.introSound) {
+      ui.introSound.textContent = m ? '🔇 효과음 꺼짐' : '🔊 효과음';
+      ui.introSound.classList.toggle('off', m);
+    }
+  }
+  function toggleSound() {
+    SND.setMuted(!SND.isMuted());
+    syncSoundBtn();
+    if (!SND.isMuted()) SND.good();
+    toast(SND.isMuted() ? '🔇 효과음 꺼짐 — 언제든 🔊로 다시 켜요' : '🔊 효과음 켜짐', 1600);
+  }
+  if (ui.soundBtn) {
+    syncSoundBtn();
+    ui.soundBtn.addEventListener('click', toggleSound);
+  }
+  if (ui.introSound) ui.introSound.addEventListener('click', toggleSound);
 
   let toastTimer = null;
   function toast(text, ms) {
@@ -202,15 +557,50 @@
   function applyStats(effects, silent) {
     const diffs = {};
     for (const k of STAT_KEYS) {
-      const d = Number(effects && effects[k]) || 0;
+      const raw = Number(effects && effects[k]) || 0;
+      if (!raw) continue;
+      const d = projectDelta(k, raw);
       if (!d) continue;
       const before = state.stats[k];
       state.stats[k] = clamp(before + d, 0, 100);
       diffs[k] = Math.round(state.stats[k] - before);
     }
     refreshHud();
-    if (!silent) for (const k in diffs) pulseStat(k, diffs[k]);
+    if (!silent) {
+      let up = 0, down = 0;
+      for (const k in diffs) {
+        pulseStat(k, diffs[k]);
+        if (diffs[k] > 0) up += diffs[k]; else down -= diffs[k];
+        floatStat(k, diffs[k]);
+      }
+      if (down > 0 && up === 0) SND.down();
+      else if (up > 0 && down === 0) SND.up();
+      if (down >= 9 || up >= 12) FX.shake(7, 0.34);
+      else if (down >= 5) FX.shake(3.5, 0.22);
+    }
     return diffs;
+  }
+
+  /* 상한 곡선: 같은 선택도 팀워크가 높을수록 이득이 깎인다 */
+  function projectDelta(key, raw) {
+    if (!raw) return 0;
+    if (raw <= 0) return raw;
+    let f = 1;
+    const caps = CAPS[key] || [];
+    for (let i = 0; i < caps.length; i++) {
+      if (state.stats[key] >= caps[i][0]) f = caps[i][1];
+    }
+    return Math.round(raw * f);
+  }
+
+  function statLabel(k) { return k === 'mental' ? '멘탈' : k === 'team' ? '팀워크' : '신뢰'; }
+
+  /* 캐릭터 머리 위로 둥실 뜨는 스탯 팝업 */
+  function floatStat(key, diff) {
+    if (!diff) return;
+    const big = Math.abs(diff) >= 8;
+    FX.addFloat(player.x + (Math.random() * 26 - 13), GROUND_Y - 96, statLabel(key) + ' ' + (diff > 0 ? '+' : '') + diff,
+      diff > 0 ? '#7df3ae' : '#ff9db3', big);
   }
 
   /* ==========================================================================
@@ -232,6 +622,15 @@
   bindHold('btn-left', () => { input.left = true; }, () => { input.left = false; });
   bindHold('btn-right', () => { input.right = true; }, () => { input.right = false; });
 
+  /* 첫 제스처에서 오디오 잠금 해제 + 모든 버튼에 클릭음 */
+  ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => {
+    window.addEventListener(ev, () => SND.unlock(), { passive: true });
+  });
+  document.addEventListener('click', (e) => {
+    const t = e.target && e.target.closest ? e.target.closest('button, .choice, .mini-card-btn') : null;
+    if (t) SND.click();
+  }, true);
+
   $('btn-action').addEventListener('click', () => interact());
 
   window.addEventListener('keydown', (e) => {
@@ -242,11 +641,14 @@
     const modalOpen = !ui.photoModal.classList.contains('hidden') ||
       !ui.storyModal.classList.contains('hidden') ||
       !ui.ending.classList.contains('hidden') ||
-      !ui.intro.classList.contains('hidden');
+      !ui.intro.classList.contains('hidden') ||
+      mini.open ||
+      (ui.collection && !ui.collection.classList.contains('hidden'));
     if (modalOpen) {
       if (k === 'Escape') {
         if (!ui.storyModal.classList.contains('hidden')) closeStory();
         if (!ui.photoModal.classList.contains('hidden')) closePhoto(true);
+        if (ui.collection && !ui.collection.classList.contains('hidden')) closeCollection();
       }
       return;
     }
@@ -439,6 +841,8 @@
       }
     } else if (dlg.stage === 'result') {
       if (state.early) { showEnding(true); return; }
+      const mk = pendingMini();
+      if (mk) { openMini(mk); return; }
       const zoneId = dlg.zoneId;
       closeDialogue();
       advanceStep(zoneId);
@@ -468,7 +872,7 @@
       btn.disabled = locked;
       btn.innerHTML =
         '<span class="label"><span class="key">' + (i + 1) + '</span><span>' + ch.label.replace(/^📷\s*/, '') + '</span></span>' +
-        '<span class="hint">' + (locked ? '🔒 카페인 방어막 필요' : ch.hint) + '</span>';
+        '<span class="hint">' + (locked ? '🔒 카페인 방어막 필요' : hintFor(ch)) + '</span>';
       btn.onclick = () => {
         if (locked) return;
         if (ch.photo) openPhoto(ch);
@@ -494,8 +898,9 @@
       state.caffeine = true;
       ui.buff.classList.remove('hidden');
       updateDialogueTag();
+      SND.coffee();
     }
-    if (ch.flag) state.flags[ch.flag] = true;
+    setFlag(ch.flag || null, diffs);
     const entry = {
       day: state.dayIndex + 1,
       dayBadge: state.day.badge,
@@ -556,14 +961,332 @@
       toast('🌇 18:30 — 엘리베이터 앞에서 하루를 정리하자', 2600);
     } else {
       toast('🕘 ' + z.timeLabel + ' — ' + (OPEN_MSG[z.id] || z.name + '이 열렸다'), 2400);
+      const ping = (C.PING[state.dayIndex] || {})[z.id];
+      if (ping) setTimeout(() => showPing(ping), 420);
     }
+    SND.tick();
     updateProximity();
   }
 
   /* ==========================================================================
+   * 6-1. 돌발 카톡 / 메일 카드
+   * ========================================================================*/
+  let kToastTimer = null;
+  function showPing(p) {
+    if (!p || !ui.kToast) return;
+    ui.ktIcon.textContent = p.icon || '💬';
+    ui.ktFrom.textContent = p.from || '';
+    ui.ktText.textContent = p.text || '';
+    ui.kToast.classList.toggle('mail', p.icon === '✉️');
+    ui.kToast.classList.add('show');
+    clearTimeout(kToastTimer);
+    kToastTimer = setTimeout(() => ui.kToast.classList.remove('show'), 3800);
+    if (p.icon === '✉️') SND.mail(); else SND.ping();
+  }
+
+  /* ==========================================================================
+   * 6-2. 10초 미니액션 (오탈자 검수 · 보고 타이밍)
+   * ========================================================================*/
+  const mini = {
+    open: false, kind: null, key: null, cfg: null, deck: null,
+    tLeft: 0, round: 0, hits: 0, marker: 0, dir: 1, locked: false, zoneId: null
+  };
+
+  function miniKey() { return state.dayIndex + ':' + dlg.zoneId; }
+
+  function pendingMini() {
+    if (state.isCustom) return null;
+    const k = MINI_AT[miniKey()];
+    if (!k) return null;
+    if (state.miniDone[k]) return null;
+    return k;
+  }
+
+  function openMini(kind) {
+    const cfg = C.MINI[kind];
+    if (!cfg || !ui.mini) return false;
+    mini.open = true;
+    mini.kind = kind;
+    mini.key = miniKey();
+    mini.cfg = cfg;
+    mini.deck = null;
+    mini.zoneId = dlg.zoneId;
+    mini.locked = false;
+    mini.round = 0;
+    mini.hits = 0;
+    mini.marker = 0.04;
+    mini.dir = 1;
+    mini.tLeft = cfg.seconds || (cfg.kind === 'gauge' ? 11 : 8);
+    state.phase = 'mini';
+    ui.miniStatus.textContent = '';
+    ui.miniTitle.textContent = cfg.title;
+    ui.miniDesc.textContent = cfg.desc;
+    ui.miniTimer.textContent = mini.tLeft.toFixed(1) + 's';
+    ui.miniTimer.classList.remove('low');
+    ui.miniFill.style.width = '100%';
+    ui.miniRounds.textContent = '';
+    ui.miniCards.innerHTML = '';
+    ui.miniGauge.classList.add('hidden');
+    const old = $('mini-continue');
+    if (old && old.parentNode) old.parentNode.remove();
+    ui.mini.classList.remove('hidden');
+    SND.tick();
+    if (cfg.kind === 'pick') buildPickRound();
+    else buildGaugeRound();
+    return true;
+  }
+
+  function buildPickRound() {
+    const decks = mini.cfg.decks;
+    mini.deck = decks[Math.floor(Math.random() * decks.length)];
+    const cards = mini.deck.cards.slice();
+    for (let i = cards.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = cards[i]; cards[i] = cards[j]; cards[j] = t;
+    }
+    ui.miniCards.innerHTML = '';
+    cards.forEach((card) => {
+      const b = document.createElement('button');
+      b.className = 'mini-card-btn';
+      b.dataset.bad = card.bad ? '1' : '0';
+      b.innerHTML = '<span class="mc-tag">' + card.tag + '</span>' + card.text;
+      b.addEventListener('click', () => pickAnswer(card, b));
+      ui.miniCards.appendChild(b);
+    });
+  }
+
+  function pickAnswer(card, btn) {
+    if (!mini.open || mini.locked) return;
+    mini.locked = true;
+    const ok = !!card.bad;
+    if (!ok) btn.classList.add('bad');
+    const right = ui.miniCards.querySelector('.mini-card-btn[data-bad="1"]');
+    if (right) right.classList.add('good');
+    SND[ok ? 'good' : 'bad']();
+    ui.miniStatus.textContent = (ok ? '✅ 정확합니다. ' : '❌ 그 카드는 맞습니다. 정답은 “' +
+      (mini.deck.cards.filter((c) => c.bad)[0] || {}).text + '” — ') + mini.deck.why;
+    setMiniOutcome(ok);
+    finishMiniUI();
+  }
+
+  function buildGaugeRound() {
+    const cfg = mini.cfg;
+    mini.marker = 0.04;
+    mini.dir = 1;
+    ui.mgZone.style.left = (cfg.zoneLeft * 100) + '%';
+    ui.mgZone.style.width = (cfg.zoneWidth * 100) + '%';
+    ui.mgMarker.style.left = '4%';
+    ui.miniRounds.textContent = 'ROUND ' + Math.min(mini.round + 1, cfg.rounds) + ' / ' + cfg.rounds +
+      ' · 핵심 숫자: ' + cfg.labels[Math.min(mini.round, cfg.labels.length - 1)] + ' · 성공 ' + mini.hits;
+    ui.miniGauge.classList.remove('hidden');
+  }
+
+  function gaugeTap() {
+    if (!mini.open || mini.kind !== 'gauge' || mini.locked) return;
+    const cfg = mini.cfg;
+    const inZone = mini.marker >= cfg.zoneLeft && mini.marker <= cfg.zoneLeft + cfg.zoneWidth;
+    if (inZone) mini.hits++;
+    mini.round++;
+    SND[inZone ? 'good' : 'bad']();
+    ui.miniStatus.textContent = inZone
+      ? '✅ 정확한 타이밍 — ' + cfg.labels[Math.min(mini.round - 1, cfg.labels.length - 1)] + ' 숫자로 넘어갔습니다.'
+      : '❌ 타이밍이 어긋났습니다 — 부대표가 “그래서 결론이?”라고 다시 물었습니다.';
+    if (mini.round >= cfg.rounds) {
+      mini.locked = true;
+      const ok = mini.hits >= cfg.need;
+      ui.miniStatus.textContent = (ok ? '✅ ' + mini.hits + '/' + cfg.rounds + ' 성공 — ' : '❌ ' + mini.hits + '/' + cfg.rounds + ' — ') +
+        (ok ? '보고가 3분 만에 끝났습니다.' : '보고가 길어졌습니다. 숫자보다 타이밍이 문제였습니다.');
+      setMiniOutcome(ok);
+      finishMiniUI();
+    } else {
+      buildGaugeRound();
+    }
+  }
+
+  if (ui.miniTap) ui.miniTap.addEventListener('click', gaugeTap);
+
+  function miniTick(dt) {
+    if (!mini.open) return;
+    const cfg = mini.cfg;
+    if (cfg.kind === 'gauge' && !mini.locked) {
+      mini.marker += mini.dir * cfg.speed * dt;
+      if (mini.marker > 1) { mini.marker = 1; mini.dir = -1; }
+      if (mini.marker < 0) { mini.marker = 0; mini.dir = 1; }
+      ui.mgMarker.style.left = (mini.marker * 100).toFixed(2) + '%';
+    }
+    if (mini.locked) return;
+    mini.tLeft -= dt;
+    const frac = clamp(mini.tLeft / (cfg.seconds || (cfg.kind === 'gauge' ? 11 : 8)), 0, 1);
+    ui.miniFill.style.width = (frac * 100) + '%';
+    const secs = Math.max(0, mini.tLeft);
+    ui.miniTimer.textContent = secs.toFixed(1) + 's';
+    ui.miniTimer.classList.toggle('low', secs <= 3);
+    if (secs <= 0) {
+      mini.locked = true;
+      SND.bad();
+      if (cfg.kind === 'pick') {
+        const right = ui.miniCards.querySelector('.mini-card-btn[data-bad="1"]');
+        if (right) right.classList.add('good');
+        ui.miniStatus.textContent = '❌ 시간 초과 — 오탈자가 그대로 넘어갔습니다. ' + (mini.deck ? mini.deck.why : '');
+      } else {
+        ui.miniStatus.textContent = '❌ 시간 초과 — 보고 타이밍을 놓쳤습니다.';
+      }
+      setMiniOutcome(false);
+      finishMiniUI();
+    }
+  }
+
+  function setMiniOutcome(ok) {
+    state.miniDone[mini.kind] = true;
+    state.lastMini = { kind: mini.kind, ok: ok, round: mini.round, hits: mini.hits };
+    const proof = mini.kind === 'proof';
+    const effects = proof
+      ? (ok ? { team: 5, trust: 4 } : { mental: -5, trust: -5 })
+      : (ok ? { trust: 7, mental: 2 } : { trust: -7, mental: -4 });
+    const diffs = applyStats(effects);
+    setFlag(proof ? (ok ? 'miniProofPass' : 'miniProofFail') : (ok ? 'miniTimingPass' : 'miniTimingFail'), diffs);
+    const entry = {
+      day: state.dayIndex + 1,
+      dayBadge: state.day.badge,
+      zone: ZONES[zoneIndex(mini.zoneId)].name,
+      label: (proof ? '🔍 10초 검수 ' : '⏱ 보고 타이밍 ') + (ok ? '성공' : '실패')
+    };
+    state.log.push(entry);
+    state.dayLog.push(entry);
+    refreshHud();
+    state.early = earlyCheck();
+    saveGame();
+  }
+
+  function finishMiniUI() {
+    const old = $('mini-continue');
+    if (old && old.parentNode) old.parentNode.remove();
+    const row = document.createElement('div');
+    row.className = 'modal-actions';
+    row.style.marginTop = '9px';
+    const b = document.createElement('button');
+    b.className = 'btn primary';
+    b.id = 'mini-continue';
+    b.textContent = '계속 ▸';
+    b.onclick = closeMini;
+    row.appendChild(b);
+    ui.mini.querySelector('.card').appendChild(row);
+  }
+
+  function closeMini() {
+    if (!mini.open) return;
+    mini.open = false;
+    ui.mini.classList.add('hidden');
+    const c = $('mini-continue');
+    if (c && c.parentNode) c.parentNode.remove();
+    state.phase = 'dialogue';
+    if (state.early) { showEnding(true); return; }
+    const zoneId = mini.zoneId;
+    dlg.stage = 'result';
+    closeDialogue();
+    advanceStep(zoneId);
+  }
+
+  /* ==========================================================================
+   * 6-3. 엔딩 도감 (localStorage 수집)
+   * ========================================================================*/
+  const COL_HINT = {
+    oneTeam: '팀워크 74↑ · 멘탈 45↑',
+    teamLoss: '팀워크 36↓',
+    soloHero: '멘탈 40↓ · 팀워크 60↓',
+    execAce: '신뢰 82↑',
+    realist: '멘탈 68↑ · 팀워크 45↑',
+    grower: '팀워크 64↑ · 멘탈 50↓',
+    survivor: '어느 쪽도 극단이 아닌 사흘',
+    'early-mental': '멘탈 0 — 번아웃 병가',
+    'early-team': '팀워크 0 — 팀 해체',
+    'early-trust': '신뢰 0 — 신뢰 실추'
+  };
+
+  function readCollection() {
+    try {
+      const raw = localStorage.getItem(COL_KEY);
+      const o = raw ? JSON.parse(raw) : null;
+      if (!o || typeof o !== 'object') return { ids: [], seen: {} };
+      return {
+        ids: Array.isArray(o.ids) ? o.ids.filter((x) => typeof x === 'string') : [],
+        seen: (o.seen && typeof o.seen === 'object') ? o.seen : {}
+      };
+    } catch (e) { return { ids: [], seen: {} }; }
+  }
+
+  function writeCollection(c) {
+    try { localStorage.setItem(COL_KEY, JSON.stringify(c)); } catch (e) {}
+  }
+
+  function recordEnding(id) {
+    if (!id) return false;
+    const c = readCollection();
+    const isNew = c.ids.indexOf(id) < 0;
+    if (isNew) {
+      c.ids.push(id);
+      c.seen[id] = Date.now();
+      writeCollection(c);
+    }
+    updateColBadges();
+    return isNew;
+  }
+
+  function allEndingEntries() {
+    const out = ENDINGS.map((e) => ({ id: e.id, emoji: e.emoji, title: e.title, color: e.color, kind: 'final' }));
+    ['mental', 'team', 'trust'].forEach((k) => {
+      const e = EARLY[k];
+      if (e) out.push({ id: 'early-' + k, emoji: e.emoji, title: e.title, color: e.color, kind: 'early' });
+    });
+    return out;
+  }
+
+  function updateColBadges() {
+    const n = readCollection().ids.length;
+    const total = allEndingEntries().length;
+    if (ui.hudColCount) ui.hudColCount.textContent = String(n);
+    if (ui.introColCount) ui.introColCount.textContent = '(' + n + '/' + total + ')';
+    if (ui.colCount) ui.colCount.textContent = n + '/' + total;
+  }
+
+  function openCollection(highlight) {
+    const c = readCollection();
+    ui.colGrid.innerHTML = allEndingEntries().map((e) => {
+      const got = c.ids.indexOf(e.id) >= 0;
+      let dateStr = '';
+      if (got && c.seen[e.id]) {
+        const d = new Date(c.seen[e.id]);
+        dateStr = d.getFullYear() + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + String(d.getDate()).padStart(2, '0');
+      }
+      return '<div class="col-item' + (got ? '' : ' locked') + (highlight === e.id ? ' new' : '') + '">' +
+        '<span class="ci-emoji">' + (got ? e.emoji : '❔') + '</span>' +
+        '<span class="ci-body"><span class="ci-title">' + (got ? e.title : '아직 못 본 결말') + '</span>' +
+        '<span class="ci-sub">' + (got ? (e.kind === 'early' ? '조기 엔딩 · ' : '') + dateStr + ' 달성' : '힌트 · ' + (COL_HINT[e.id] || '?')) + '</span></span>' +
+        (highlight === e.id ? '<span class="col-new-tag">NEW</span>' : '') +
+        '</div>';
+    }).join('');
+    updateColBadges();
+    ui.collection.classList.remove('hidden');
+    SND.tick();
+  }
+
+  function closeCollection() { if (ui.collection) ui.collection.classList.add('hidden'); }
+
+  if (ui.colBtn) ui.colBtn.addEventListener('click', () => openCollection(null));
+  if (ui.introCol) ui.introCol.addEventListener('click', () => openCollection(null));
+  if (ui.endCol) ui.endCol.addEventListener('click', () => openCollection(state.endingId));
+  if ($('btn-col-close')) $('btn-col-close').addEventListener('click', closeCollection);
+
+  /* ==========================================================================
    * 7. 현실 인증 (카페인 방어막)
    * ========================================================================*/
+  /* 정적 호스팅(GitHub Pages 등)에서는 /api 가 없으므로 POST를 시도하지 않는다
+     → 콘솔 에러 없이 Mock 엔진으로 바로 폴백 */
+  const API_ON = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ||
+    document.documentElement.dataset.api === '1';
+
   async function postApi(url, payload) {
+    if (!API_ON) return { offline: true, status: 0, data: null };
     let res;
     try {
       res = await fetch(url, {
@@ -673,30 +1396,54 @@
     if (state.isCustom || state.phase === 'ending') return;
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify({
-        v: 3,
+        v: 4,
         dayIndex: state.dayIndex,
         stats: state.stats,
         flags: state.flags,
         caffeine: state.caffeine,
         log: state.log,
-        step: state.step
+        step: state.step,
+        crew: state.crew,
+        miniDone: state.miniDone
       }));
     } catch (e) { /* 저장이 막힌 브라우저는 그냥 진행 */ }
+  }
+
+  function validSave(s, ver) {
+    if (!s || s.v !== ver) return false;
+    if (typeof s.dayIndex !== 'number' || s.dayIndex < 0 || s.dayIndex > 2) return false;
+    if (!s.stats || typeof s.stats.mental !== 'number') return false;
+    return true;
   }
 
   function readSave() {
     try {
       const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return null;
-      const s = JSON.parse(raw);
-      if (!s || s.v !== 3 || typeof s.dayIndex !== 'number' || s.dayIndex < 0 || s.dayIndex > 2) return null;
-      if (!s.stats || typeof s.stats.mental !== 'number') return null;
-      return s;
+      if (raw) {
+        const s = JSON.parse(raw);
+        if (validSave(s, 4)) {
+          if (!s.crew || typeof s.crew.lee !== 'number') s.crew = Object.assign({}, C.CREW_START);
+          if (!s.miniDone || typeof s.miniDone !== 'object') s.miniDone = {};
+          return s;
+        }
+      }
+      // v3 저장이 남아 있으면 이어받는다 (팀 컨디션은 기본값으로)
+      const old = localStorage.getItem(SAVE_KEY_OLD);
+      if (old) {
+        const s = JSON.parse(old);
+        if (validSave(s, 3)) {
+          s.v = 4;
+          s.crew = Object.assign({}, C.CREW_START);
+          s.miniDone = {};
+          return s;
+        }
+      }
+      return null;
     } catch (e) { return null; }
   }
 
   function clearSave() {
-    try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+    try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY_OLD); } catch (e) {}
     state.pendingSave = null;
   }
 
@@ -740,6 +1487,10 @@
     dlg.stage = 'lines';
     dlg.choice = null;
     dlg.photoChoice = null;
+    if (index > 0) {
+      // 밤 사이 팀원도 조금씩 회복한다
+      for (const m of CREW) state.crew[m.id] = clamp(state.crew[m.id] + 4, 0, 100);
+    }
     placePlayerAt(0);
     closeAllModals();
     refreshHud();
@@ -751,6 +1502,9 @@
     state.stats = { mental: START.mental, team: START.team, trust: START.trust };
     state.flags = {};
     state.log = [];
+    state.crew = Object.assign({}, C.CREW_START);
+    state.miniDone = {};
+    state.lastMini = null;
     clearSave();
     if (customDay) {
       state.day = customDay;
@@ -784,6 +1538,8 @@
     state.log = Array.isArray(s.log) ? s.log : [];
     state.caffeine = !!s.caffeine;
     applyDay(s.dayIndex);
+    state.crew = Object.assign({}, C.CREW_START, s.crew || {});
+    state.miniDone = s.miniDone || {};
     state.step = clamp(s.step | 0, 0, ELEVATOR_INDEX);
     state.dayLog = state.log.filter((e) => e.day === s.dayIndex + 1);
     state.dayStart = { mental: state.stats.mental, team: state.stats.team, trust: state.stats.trust };
@@ -924,8 +1680,10 @@
   function overnightPreview() {
     const s = state.stats;
     const d = { mental: 6, team: 0, trust: 0 };
-    if (s.team >= 65) d.team = 2;
-    else if (s.team <= 35) d.team = -2;
+    // v4: 팀이 뜨거울수록 밤 사이 열기가 식는다 → 사흘 내내 오르내림
+    if (s.team > 70) d.team = -4;
+    else if (s.team >= 58) d.team = -2;
+    else if (s.team <= 40) d.team = 1;
     if (s.trust >= 70) d.trust = 2;
     if (s.mental <= 25) d.mental = 2;   // 밤을 새운 몸은 덜 회복된다
     return d;
@@ -938,7 +1696,7 @@
     if (d.team) parts.push('팀워크 ' + (d.team > 0 ? '+' : '') + d.team);
     if (d.trust) parts.push('신뢰 ' + (d.trust > 0 ? '+' : '') + d.trust);
     return parts.length
-      ? '🌙 밤사이 — ' + parts.join(' · ') + '  (잠은 회복, 팀이 굴러가면 마음도 편해진다)'
+      ? '🌙 밤사이 — ' + parts.join(' · ') + '  (잠은 회복, 팀의 열기는 조금씩 식는다 — 아침에 다시 챙겨야 유지된다)'
       : '🌙 밤사이 — 변동 없음';
   }
 
@@ -976,6 +1734,7 @@
 
     ui.dsNight.textContent = overnightNote();
     ui.dsComment.textContent = '🧭 ' + dayComment();
+    if (ui.dsCrew) ui.dsCrew.innerHTML = '<div class="et-head">👥 팀 컨디션</div>' + crewRowsHtml();
     ui.dsNext.textContent = nx.badge + ' 출근하기 ▶';
     ui.daysum.classList.remove('hidden');
     refreshHud();
@@ -1015,7 +1774,11 @@
       e = ENDINGS.find((x) => x.condition(snapshot())) || ENDINGS[ENDINGS.length - 1];
     }
     state.endingId = e.id;
+    const isNewEnding = recordEnding(e.id);
     clearSave();
+    SND.fanfare();
+    confettiBurst(130);
+    if (ui.endCol) ui.endCol.textContent = '🏆 엔딩 도감 (' + readCollection().ids.length + '/' + allEndingEntries().length + ')' + (isNewEnding ? ' · NEW' : '');
     setPadsVisible(false);
     ui.dialogue.classList.add('hidden');
     ui.ending.classList.remove('hidden');
@@ -1040,7 +1803,7 @@
 
     const outcome = C.teamOutcome(state.stats);
     if (ui.endTeam) {
-      ui.endTeam.innerHTML = '<div class="et-head">👥 팀 결산</div>' +
+      ui.endTeam.innerHTML = '<div class="et-head">👥 팀 결산</div>' + crewRowsHtml() +
         outcome.map((o) => '<div class="et-row">' + o + '</div>').join('');
     }
 
@@ -1077,6 +1840,8 @@
 
   function update(dt) {
     tNow += dt;
+    FX.update(dt);
+    if (mini.open) miniTick(dt);
 
     // 이동
     if (state.phase === 'explore') {
@@ -1095,8 +1860,14 @@
       if (vx) {
         player.x = clamp(player.x + vx * dt, 70, WORLD_WIDTH - 70);
         player.walk += dt * (speed > 260 ? 12.5 : 8.6);
+        player.stepAcc = (player.stepAcc || 0) + Math.abs(vx) * dt;
+        if (player.stepAcc > (speed > 260 ? 54 : 66)) {
+          player.stepAcc = 0;
+          SND.step(speed > 260);
+        }
       } else {
         player.walk += dt * 2.2;
+        player.stepAcc = 0;
       }
     } else {
       player.moving = false;
@@ -1461,6 +2232,9 @@
     const blink = 0.5 + 0.5 * Math.sin(tNow * 3);
     c.fillStyle = 'rgba(255, 120, 140, ' + (0.4 + blink * 0.6) + ')';
     c.beginPath(); c.arc(X(348), 314, 3.4, 0, Math.PI * 2); c.fill();
+    // 모니터 빛이 천천히 떨어진다
+    c.fillStyle = 'rgba(120, 180, 255, ' + (0.05 + 0.055 * Math.sin(tNow * 1.7)) + ')';
+    c.fillRect(X(258), 306, 96, 54);
     // 모니터 받침
     fillRR(c, X(298), 368, 16, 16, 2, '#39424f');
     fillRR(c, X(286), 383, 40, 6, 3, '#2f3742');
@@ -1759,8 +2533,8 @@
     const s = o.scale || 1;
     const dir = o.dir || 1;
     const walking = o.moving;
-    const swing = walking ? Math.sin(o.walk) * 8 : Math.sin(o.walk * 0.7) * 1.2;
-    const bob = walking ? Math.abs(Math.sin(o.walk)) * 2 : Math.sin(o.walk * 0.9) * 1.2;
+    const swing = walking ? Math.sin(o.walk) * 8 : Math.sin(o.walk * 0.7 + (o.phase || 0)) * 1.3;
+    const bob = walking ? Math.abs(Math.sin(o.walk)) * 2.2 : Math.sin(o.walk * 1.7 + (o.phase || 0)) * 1.7;
 
     c.save();
     c.translate(sx, groundY);
@@ -1916,6 +2690,65 @@
     c.globalAlpha = 1;
   }
 
+  /* ---- 머리 위 상태 아이콘 ---- */
+  function crewIcon(id, zi) {
+    if (state.step === zi) return '❗';
+    const v = state.crew[id];
+    if (v < 40) return '💦';
+    if (v >= 72) return '☕';
+    return '🔥';
+  }
+  function playerIcon() {
+    if (state.stats.mental < 32) return '🔥';
+    if (state.caffeine) return '☕';
+    const n = nearZone();
+    return n && n.index === state.step ? '💡' : '💼';
+  }
+
+  function drawStatusIcon(c, sx, y, emoji, isPlayer) {
+    if (!emoji) return;
+    const bob = Math.sin(tNow * 2.5 + sx * 0.02) * 2.4;
+    const w = 26, h = 22;
+    const x = sx - w / 2, yy = y + bob;
+    c.globalAlpha = isPlayer ? 0.96 : 0.9;
+    fillRR(c, x, yy, w, h, 8, 'rgba(16, 22, 34, 0.74)');
+    strokeRR(c, x, yy, w, h, 8, isPlayer ? 'rgba(124, 196, 255, 0.8)' : 'rgba(255,255,255,0.32)', 1.2);
+    c.beginPath();
+    c.moveTo(sx - 4, yy + h); c.lineTo(sx + 4, yy + h); c.lineTo(sx, yy + h + 5);
+    c.closePath();
+    c.fillStyle = 'rgba(16, 22, 34, 0.74)';
+    c.fill();
+    c.font = '700 12px "Noto Color Emoji", "Segoe UI Emoji", "Noto Sans KR", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillStyle = '#fff';
+    c.fillText(emoji, sx, yy + h / 2 + 1);
+    c.textBaseline = 'alphabetic';
+    c.textAlign = 'left';
+    c.globalAlpha = 1;
+  }
+
+  /* ---- 플로팅 스탯 팝업 ---- */
+  function drawFloaters(c, camX) {
+    if (!FX.floaters.length) return;
+    c.textAlign = 'center';
+    for (const f of FX.floaters) {
+      const t = f.life / f.max;
+      const a = t < 0.1 ? t / 0.1 : Math.max(0, 1 - (t - 0.1) / 0.9);
+      const x = f.x - camX;
+      const y = f.y - 48 * t;
+      c.globalAlpha = a;
+      c.font = '900 ' + (f.big ? 20 : 14) + 'px "Noto Sans KR", "Malgun Gothic", sans-serif';
+      c.lineWidth = 3.4;
+      c.strokeStyle = 'rgba(10, 14, 22, 0.82)';
+      c.strokeText(f.text, x, y);
+      c.fillStyle = f.color;
+      c.fillText(f.text, x, y);
+    }
+    c.globalAlpha = 1;
+    c.textAlign = 'left';
+  }
+
   /* ---- 시간대 분위기 오버레이 ---- */
   function drawAmbient(c) {
     const h = state.displayHour;
@@ -1928,6 +2761,15 @@
     if (night > 0.01) {
       c.fillStyle = 'rgba(26, 32, 74, ' + (night * 0.22) + ')';
       c.fillRect(0, 0, view.w, view.h);
+    }
+    // 공기 중 먼지·빛입자 (사무실 생동감)
+    for (let i = 0; i < 16; i++) {
+      const dx = ((i * 197 + tNow * (6 + (i % 4) * 2)) % (view.w + 60)) - 30;
+      const dy = 120 + ((i * 91 + Math.sin(tNow * 0.5 + i) * 26) % 320);
+      c.fillStyle = 'rgba(255, 250, 232, ' + (0.05 + (i % 3) * 0.022) + ')';
+      c.beginPath();
+      c.arc(dx, dy, 1.3, 0, Math.PI * 2);
+      c.fill();
     }
     // 비네트
     const vg = c.createRadialGradient(view.w / 2, view.h / 2, view.h * 0.35, view.w / 2, view.h / 2, view.h * 0.95);
@@ -1944,7 +2786,8 @@
     ctx.fillStyle = PAL.floorBot;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const k = view.dpr * view.scale;
-    ctx.setTransform(k, 0, 0, k, 0, 0);
+    const sh = FX.offset();
+    ctx.setTransform(k, 0, 0, k, sh.x * k, sh.y * k);
 
     drawRoom(ctx, camX);
     for (let i = 0; i < WINDOWS.length; i++) drawWindow(ctx, WINDOWS[i], camX, i);
@@ -1983,8 +2826,24 @@
     drawPerson(ctx, player.x - camX, GROUND_Y, {
       dir: player.dir, walk: player.walk, moving: player.moving,
       suit: '#3b6ef0', suitDark: '#2c57c4', pants: '#2c3a5c',
-      skin: '#f2c9a0', hair: '#232833', hairStyle: 'short', scale: 1, tie: '#e8b04b', bag: true
+      skin: '#f2c9a0', hair: '#232833', hairStyle: 'short', scale: 1, tie: '#e8b04b', bag: true,
+      phase: 0.7
     });
+
+    // 머리 위 상태 아이콘 (팀원·나)
+    CREW.forEach((m) => {
+      const zi = zoneIndex(m.zone);
+      if (zi < 0 || NPC_AT[m.zone] === undefined) return;
+      if (!visible(ZONES[zi])) return;
+      drawStatusIcon(ctx, NPC_AT[m.zone] - camX, GROUND_Y - 120, crewIcon(m.id, zi));
+    });
+    {
+      const mi = zoneIndex('meeting');
+      if (mi >= 0 && visible(ZONES[mi])) {
+        drawStatusIcon(ctx, 1862 - camX, GROUND_Y - 120, state.step >= mi ? '❗' : '📊');
+      }
+    }
+    drawStatusIcon(ctx, player.x - camX, GROUND_Y - 118, playerIcon(), true);
 
     // 말풍선 / 안내
     if (state.phase === 'explore') {
@@ -1999,7 +2858,33 @@
       }
     }
 
+    drawFloaters(ctx, camX);
     drawAmbient(ctx);
+  }
+
+  /* ---- 엔딩 콘페티 (별도 캔버스, 오버레이 위) ---- */
+  let fx2 = null;
+  function drawFx() {
+    const el = $('fx');
+    if (!el) return;
+    if (!fx2) fx2 = el.getContext('2d');
+    const dpr = view.dpr;
+    fx2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fx2.clearRect(0, 0, el.width / dpr, el.height / dpr);
+    for (const p of FX.confetti) {
+      fx2.save();
+      fx2.translate(p.x, p.y);
+      fx2.rotate(p.rot);
+      fx2.globalAlpha = p.life > 4.6 ? Math.max(0, 1 - (p.life - 4.6) / 1.4) : 1;
+      fx2.fillStyle = p.color;
+      fx2.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      fx2.restore();
+    }
+    if (!FX.confetti.length && FX.fxOn) {
+      FX.fxOn = false;
+      el.classList.remove('on');
+      fx2.clearRect(0, 0, el.width / dpr, el.height / dpr);
+    }
   }
 
   /* ==========================================================================
@@ -2011,11 +2896,13 @@
     prev = now;
     update(dt);
     render();
+    drawFx();
     requestAnimationFrame(frame);
   }
 
   refreshIntro();
   refreshHud();
+  updateColBadges();
   updateProximity();
   requestAnimationFrame(frame);
 
@@ -2038,6 +2925,33 @@
       return true;
     },
     eventOf: (id) => eventOf(id),
+    crew: () => Object.assign({}, state.crew),
+    crewLevels: () => {
+      const o = {};
+      CREW.forEach((m) => { o[m.id] = crewWord(state.crew[m.id]); });
+      return o;
+    },
+    miniInfo: () => (mini.open ? {
+      kind: mini.cfg.kind,
+      id: mini.kind,
+      marker: mini.marker,
+      left: mini.tLeft,
+      round: mini.round,
+      hits: mini.hits,
+      locked: mini.locked,
+      zoneLeft: mini.cfg.zoneLeft,
+      zoneWidth: mini.cfg.zoneWidth,
+      need: mini.cfg.need || 1,
+      rounds: mini.cfg.rounds || 1,
+      badText: mini.deck ? ((mini.deck.cards.filter((c) => c.bad)[0] || {}).text || null) : null
+    } : null),
+    collection: () => readCollection(),
+    openCollection, closeCollection,
+    sound: {
+      muted: () => SND.isMuted(),
+      set: (v) => { SND.setMuted(v); syncSoundBtn(); }
+    },
+    fx: () => ({ floaters: FX.floaters.length, confetti: FX.confetti.length, shake: FX.shakeT }),
     snapshot() {
       const n = nearZone();
       return {
@@ -2068,7 +2982,12 @@
         ending: state.endingId,
         early: state.early,
         log: state.log.slice(),
-        title: state.day.title
+        title: state.day.title,
+        miniDone: Object.keys(state.miniDone),
+        miniOpen: mini.open,
+        crew: Object.assign({}, state.crew),
+        collection: readCollection().ids.slice(),
+        muted: SND.isMuted()
       };
     }
   };

@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>오피스 서바이버 v3 — 팀장의 사흘</title>
+  <title>오피스 서바이버 v4 — 팀장의 사흘</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icons/icon-192.png" />
   <meta name="theme-color" content="#12161f" />
-  <meta name="description" content="외식 프랜차이즈 마케팅 팀장의 사흘 — 위와 아래 사이에서 선택으로 팀을 챙기는 횡스크롤 직장 어드벤처" />
+  <meta name="description" content="외식 프랜차이즈 마케팅 팀장의 사흘 — 위와 아래 사이에서 선택으로 팀을 챙기는 횡스크롤 직장 어드벤처 · 사운드·미니액션·엔딩 도감" />
   <style>
     :root {
       --bg: #10141c;
@@ -35,12 +35,36 @@
     /* ---------------- HUD ---------------- */
     #hud {
       position: fixed; top: 0; left: 0; right: 0; z-index: 20;
-      display: flex; align-items: center; gap: 10px;
+      display: flex; flex-direction: column; align-items: stretch; gap: 5px;
       padding: 7px 12px calc(7px + env(safe-area-inset-top, 0px));
       background: linear-gradient(180deg, rgba(10, 13, 20, 0.92) 0%, rgba(10, 13, 20, 0.72) 70%, rgba(10, 13, 20, 0) 100%);
       pointer-events: none;
     }
-    #hud > * { pointer-events: auto; }
+    .hud-row { display: flex; align-items: center; gap: 10px; pointer-events: none; }
+    .hud-row > * { pointer-events: auto; }
+
+    /* 팀원 3인 실시간 컨디션 */
+    .hud-row.team-row { gap: 6px; }
+    .tm {
+      display: flex; align-items: center; gap: 5px; flex: 0 0 auto;
+      font-size: 10px; font-weight: 800; color: #cfdaea; letter-spacing: -0.2px;
+      background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 2px 7px 2px 5px; border-radius: 99px; transition: border-color .25s ease, background .25s ease;
+    }
+    .tm .tm-ico { font-size: 10px; line-height: 1; }
+    .tm .tm-bar { position: relative; width: 34px; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+    .tm .tm-bar > i { position: absolute; inset: 0 auto 0 0; width: 70%; border-radius: 99px; background: #46d67d; transition: width .5s cubic-bezier(.2,.8,.2,1), background .3s ease; }
+    .tm .tm-state { font-size: 9px; font-weight: 900; }
+    .tm[data-lv="ok"] { border-color: rgba(70, 214, 125, 0.45); }
+    .tm[data-lv="ok"] .tm-state { color: #7df3ae; }
+    .tm[data-lv="mid"] { border-color: rgba(255, 180, 84, 0.5); }
+    .tm[data-lv="mid"] .tm-state { color: #ffc978; }
+    .tm[data-lv="bad"] { border-color: rgba(255, 107, 138, 0.65); background: rgba(255, 107, 138, 0.12); animation: tmWarn 1.6s ease-in-out infinite; }
+    .tm[data-lv="bad"] .tm-state { color: #ff9db3; }
+    @keyframes tmWarn { 0%, 100% { box-shadow: 0 0 0 rgba(255,107,138,0); } 50% { box-shadow: 0 0 10px rgba(255,107,138,.45); } }
+    .tm.bump { animation: tmBump .45s ease; }
+    @keyframes tmBump { 0% { transform: scale(1); } 40% { transform: scale(1.09); } 100% { transform: scale(1); } }
+    .team-tag { flex: 0 0 auto; font-size: 9px; font-weight: 900; color: #8fa3bd; letter-spacing: .4px; }
 
     .clock {
       display: flex; align-items: center; gap: 5px; flex: 0 0 auto;
@@ -87,6 +111,13 @@
     }
     .hud-btn:active { transform: translateY(1px); background: rgba(120, 170, 255, 0.35); }
     .hud-btn .short { display: none; }
+    .hud-btn.icon { position: relative; padding: 4px 8px; font-size: 13px; line-height: 1.1; }
+    .hud-btn.icon.off { opacity: 0.62; }
+    .hud-btn.icon .col-mini {
+      position: absolute; top: -5px; right: -5px; min-width: 15px; height: 15px; padding: 0 3px;
+      border-radius: 99px; background: #ffd166; color: #08111c; font-size: 9px; font-weight: 900;
+      display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,.4);
+    }
 
     /* ---------------- 이동 패드 / 행동 버튼 ---------------- */
     .pads {
@@ -126,25 +157,97 @@
     }
 
     #hint {
-      position: fixed; left: 50%; top: calc(var(--hud-h) + 6px); transform: translateX(-50%);
+      position: fixed; left: 12px; top: calc(var(--hud-h) + 6px);
       z-index: 19; font-size: 11px; font-weight: 700; color: #e8eef8;
       background: rgba(8, 12, 20, 0.6); border: 1px solid rgba(255, 255, 255, 0.12);
       padding: 5px 12px; border-radius: 99px; white-space: nowrap;
-      max-width: 56vw; overflow: hidden; text-overflow: ellipsis;
+      max-width: calc(100vw - 320px); overflow: hidden; text-overflow: ellipsis;
       transition: opacity .2s ease;
     }
     #hint.hidden { opacity: 0; }
 
+    /* ---------------- 돌발 카톡/메일 카드 ---------------- */
+    #ktoast {
+      position: fixed; right: 10px; top: calc(var(--hud-h) + 6px); z-index: 31;
+      width: min(272px, 46vw); pointer-events: none;
+      display: flex; gap: 8px; align-items: flex-start;
+      background: linear-gradient(135deg, rgba(38, 44, 58, 0.97), rgba(24, 30, 42, 0.97));
+      border: 1px solid rgba(160, 190, 230, 0.4); border-left: 3px solid #7cc4ff;
+      border-radius: 11px; padding: 7px 10px; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+      opacity: 0; transform: translateX(18px) scale(0.97);
+      transition: opacity .22s ease, transform .22s cubic-bezier(.2,.9,.2,1);
+    }
+    #ktoast.show { opacity: 1; transform: translateX(0) scale(1); }
+    #ktoast.mail { border-left-color: #ffd166; }
+    #ktoast.mail .kt-icon { background: rgba(255, 209, 102, 0.2); }
+    #ktoast .kt-icon { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 12px; background: rgba(124, 196, 255, 0.2); }
+    #ktoast .kt-body { min-width: 0; }
+    #ktoast .kt-from { font-size: 9.5px; font-weight: 900; color: #a9c8ee; letter-spacing: -0.2px; margin-bottom: 1px; }
+    #ktoast .kt-text { font-size: 11px; font-weight: 700; color: #eef3fa; line-height: 1.35; word-break: keep-all; }
+
     /* ---------------- 토스트 ---------------- */
     #toast {
-      position: fixed; top: calc(var(--hud-h) + 38px); left: 50%; transform: translateX(-50%) translateY(-8px);
+      position: fixed; top: calc(var(--hud-h) + 74px); left: 50%; transform: translateX(-50%) translateY(-8px);
       z-index: 30; font-size: 12px; font-weight: 800; color: #eaf2ff;
       background: rgba(20, 30, 46, 0.92); border: 1px solid rgba(120, 190, 255, 0.5);
       padding: 7px 14px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
       opacity: 0; pointer-events: none; transition: opacity .22s ease, transform .22s ease;
-      max-width: 86vw; text-align: center;
+      max-width: 62vw; text-align: center;
     }
     #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* ---------------- 이펙트 캔버스 (엔딩 콘페티) ---------------- */
+    #fx { position: fixed; inset: 0; z-index: 66; pointer-events: none; display: none; }
+    #fx.on { display: block; }
+
+    /* ---------------- 10초 미니액션 ---------------- */
+    #mini { z-index: 64; }
+    #mini .card { width: min(560px, 96vw); border-color: rgba(255, 183, 77, 0.55); }
+    .mini-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+    .mini-head h3 { margin: 0; font-size: 16px; color: #ffd76a; letter-spacing: -0.3px; }
+    .mini-timer { font-size: 13px; font-weight: 900; font-variant-numeric: tabular-nums; color: #a8e6c0; }
+    .mini-timer.low { color: #ff9db3; animation: timerBlink .5s steps(2, end) infinite; }
+    @keyframes timerBlink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+    .mini-bar { position: relative; height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.14); overflow: hidden; margin-bottom: 9px; }
+    .mini-bar > i { position: absolute; inset: 0 auto 0 0; width: 100%; border-radius: 99px; background: linear-gradient(90deg, #ffd166, #ff9db3); transition: width .1s linear; }
+    .mini-desc { font-size: 11.5px; color: #cfdaea; margin: 0 0 9px !important; line-height: 1.5; }
+    .mini-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .mini-card-btn {
+      font: inherit; font-size: 12px; font-weight: 800; color: #eaf2ff; cursor: pointer;
+      text-align: left; padding: 11px 12px; border-radius: 11px; line-height: 1.35;
+      background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.2);
+      transition: background .12s ease, border-color .12s ease, transform .08s ease;
+    }
+    .mini-card-btn:hover { border-color: rgba(124, 196, 255, 0.7); background: rgba(124, 196, 255, 0.14); }
+    .mini-card-btn:active { transform: scale(0.98); }
+    .mini-card-btn .mc-tag { display: block; font-size: 9.5px; font-weight: 800; color: #8fa3bd; margin-bottom: 3px; letter-spacing: .3px; }
+    .mini-card-btn.good { border-color: rgba(70, 214, 125, 0.85); background: rgba(70, 214, 125, 0.18); }
+    .mini-card-btn.bad { border-color: rgba(255, 107, 138, 0.85); background: rgba(255, 107, 138, 0.18); }
+    .mini-gauge.hidden { display: none; }
+    .mg-track { position: relative; height: 34px; border-radius: 10px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); overflow: hidden; margin: 4px 0 10px; }
+    .mg-zone { position: absolute; top: 0; bottom: 0; left: 54%; width: 18%; background: rgba(70, 214, 125, 0.35); border-left: 2px solid #6cf3a4; border-right: 2px solid #6cf3a4; }
+    .mg-marker { position: absolute; top: -2px; bottom: -2px; width: 4px; left: 0; border-radius: 2px; background: #fff; box-shadow: 0 0 10px rgba(255, 255, 255, 0.9); }
+    .mg-ticks { display: flex; justify-content: space-between; font-size: 9px; color: #8fa3bd; font-weight: 800; margin: -4px 2px 10px; }
+    .mini-tap-row { display: flex; justify-content: flex-end; }
+    .mini-tap-row .btn { min-width: 132px; }
+    .mini-rounds { font-size: 10px; font-weight: 800; color: #ffd76a; margin-bottom: 6px; }
+
+    /* ---------------- 엔딩 도감 ---------------- */
+    #collection { z-index: 67; }
+    #collection .card { width: min(620px, 96vw); }
+    .col-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 8px 0 12px; }
+    .col-item {
+      display: flex; gap: 8px; align-items: center; padding: 8px 9px; border-radius: 10px;
+      background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .col-item .ci-emoji { font-size: 19px; line-height: 1; width: 22px; text-align: center; }
+    .col-item .ci-body { min-width: 0; }
+    .col-item .ci-title { display: block; font-size: 11.5px; font-weight: 900; color: #eaf2ff; line-height: 1.3; }
+    .col-item .ci-sub { display: block; font-size: 9.5px; font-weight: 700; color: #8fa3bd; margin-top: 2px; }
+    .col-item.locked { opacity: 0.55; border-style: dashed; }
+    .col-item.locked .ci-title { color: #9aa8bd; }
+    .col-item.new { border-color: rgba(255, 209, 102, 0.7); box-shadow: 0 0 0 1px rgba(255, 209, 102, 0.25) inset; }
+    .col-new-tag { font-size: 9px; font-weight: 900; color: #08111c; background: #ffd166; border-radius: 99px; padding: 1px 6px; margin-left: auto; }
 
     /* ---------------- 대화 패널 ---------------- */
     .panel {
@@ -265,6 +368,11 @@
     .end-team { margin: 4px 0 12px; padding: 9px 11px; border-radius: 10px; background: rgba(124, 196, 255, 0.07); border: 1px solid rgba(124, 196, 255, 0.22); }
     .end-team .et-head { font-size: 11px; font-weight: 900; color: var(--accent); margin-bottom: 5px; }
     .end-team .et-row { font-size: 11px; color: #cfdaea; line-height: 1.55; }
+    .end-team .crew-line { display: flex; align-items: center; gap: 6px; line-height: 1.4; margin: 2px 0; }
+    .end-team .crew-line b { flex: 0 0 46px; font-size: 10.5px; color: #e8eef8; }
+    .end-team .crew-line .cb { position: relative; flex: 1 1 auto; height: 5px; border-radius: 99px; background: rgba(255,255,255,0.16); overflow: hidden; }
+    .end-team .crew-line .cb > i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; transition: width .5s ease; }
+    .end-team .crew-line .cs { flex: 0 0 30px; text-align: right; font-size: 10px; font-weight: 900; }
     .log-day { margin: 6px 0 2px; font-size: 10.5px; font-weight: 900; color: #ffd76a; letter-spacing: 0.3px; }
     .log-wrap { margin: 2px 0 10px; }
     .log-wrap > summary {
@@ -282,14 +390,20 @@
     .ds-night { font-size: 11px; font-weight: 800; color: #a8e6c0; background: rgba(70, 214, 125, 0.09); border-radius: 8px; padding: 7px 9px; margin: 8px 0 6px; line-height: 1.45; }
     .ds-comment { font-size: 11.5px; color: #ffe0a3; background: rgba(255, 193, 7, 0.07); border-radius: 8px; padding: 7px 9px; margin-bottom: 10px; line-height: 1.5; }
     .end-log { margin: 10px 0 14px; display: grid; gap: 5px; }
-    .end-log div { font-size: 11px; color: #c3d2e5; display: flex; gap: 6px; }
-    .end-log .z { color: var(--accent); font-weight: 800; flex: 0 0 62px; }
+    .end-log div { font-size: 11px; color: #c3d2e5; display: flex; gap: 6px; align-items: flex-start; line-height: 1.45; }
+    .end-log .z { color: var(--accent); font-weight: 800; flex: 0 0 62px; line-height: 1.45; word-break: keep-all; }
     .end-tip { font-size: 11.5px; color: #ffd76a; background: rgba(255, 193, 7, 0.08); border-radius: 8px; padding: 8px 10px; margin-bottom: 14px; line-height: 1.5; }
 
     /* ---------------- 작은 화면(모바일 가로 844×390) ---------------- */
     @media (max-height: 470px) {
-      :root { --hud-h: 38px; }
-      #hud { padding: 5px 9px; gap: 8px; }
+      :root { --hud-h: 58px; }
+      #hud { padding: 4px 9px; gap: 3px; }
+      .hud-row { gap: 8px; }
+      .hud-row.team-row { gap: 5px; }
+      .tm { font-size: 9px; padding: 1px 5px 1px 4px; gap: 4px; }
+      .tm .tm-bar { width: 26px; height: 3px; }
+      .tm .tm-state { font-size: 8.5px; }
+      .team-tag { font-size: 8px; }
       .clock { font-size: 12.5px; padding: 2px 6px; }
       .stat { gap: 4px; }
       .stat .name { font-size: 10px; }
@@ -302,7 +416,19 @@
       .v-btn.action { width: 66px; height: 66px; }
       .v-btn.action .act-label { font-size: 13px; }
       .v-btn.action .act-key { font-size: 8px; }
-      #hint { font-size: 10px; padding: 4px 10px; top: calc(var(--hud-h) + 4px); }
+      #hint { font-size: 10px; padding: 4px 10px; top: calc(var(--hud-h) + 4px); max-width: calc(100vw - 290px); }
+      #ktoast { width: min(240px, 42vw); padding: 5px 8px; }
+      #ktoast .kt-text { font-size: 10px; }
+      #toast { top: calc(var(--hud-h) + 62px); font-size: 11px; }
+      .mini-head h3 { font-size: 14px; }
+      .mini-desc { font-size: 10.5px; margin-bottom: 6px !important; }
+      .mini-card-btn { font-size: 11px; padding: 8px 9px; }
+      .mini-cards { gap: 6px; }
+      .mg-track { height: 26px; margin: 2px 0 7px; }
+      .col-grid { gap: 5px; margin: 5px 0 8px; }
+      .col-item { padding: 5px 7px; }
+      .col-item .ci-title { font-size: 10px; }
+      .col-item .ci-emoji { font-size: 15px; }
       .panel { padding: 9px 11px 10px; bottom: 6px; border-radius: 12px; }
       .dlg-text { font-size: 11.5px; line-height: 1.45; margin-bottom: 8px; }
       .dlg-speaker { font-size: 11px; }
@@ -354,35 +480,57 @@
 
   <!-- HUD -->
   <div id="hud">
-    <div class="clock"><span class="dot"></span><span id="hud-time">09:00</span></div>
-    <div class="daychip" id="hud-day">
-      <span class="full" id="hud-day-full">1일차 · 월</span>
-      <span class="short" id="hud-day-short">D1</span>
+    <div class="hud-row">
+      <div class="clock"><span class="dot"></span><span id="hud-time">09:00</span></div>
+      <div class="daychip" id="hud-day">
+        <span class="full" id="hud-day-full">1일차 · 월</span>
+        <span class="short" id="hud-day-short">D1</span>
+      </div>
+      <div class="stats">
+        <div class="stat" data-stat="mental">
+          <span class="name">멘탈</span>
+          <div class="bar"><i id="bar-mental" style="width:60%"></i></div>
+          <span class="val" id="val-mental">60</span>
+        </div>
+        <div class="stat" data-stat="team">
+          <span class="name">팀워크</span>
+          <div class="bar"><i id="bar-team" style="width:50%"></i></div>
+          <span class="val" id="val-team">50</span>
+        </div>
+        <div class="stat" data-stat="trust">
+          <span class="name">신뢰</span>
+          <div class="bar"><i id="bar-trust" style="width:50%"></i></div>
+          <span class="val" id="val-trust">50</span>
+        </div>
+      </div>
+      <div class="hud-right">
+        <span class="buff hidden" id="buff-chip">☕ 카페인 방어막</span>
+        <button class="hud-btn icon" id="btn-sound" aria-label="소리 끄기" aria-pressed="false" title="효과음 켜기/끄기">🔊</button>
+        <button class="hud-btn icon" id="btn-col" aria-label="엔딩 도감" title="엔딩 도감">🏆<span class="col-mini" id="hud-col-count">0</span></button>
+        <button class="hud-btn" id="btn-story"><span class="long">📝 내 썰로 하루</span><span class="short">📝 썰</span></button>
+      </div>
     </div>
-    <div class="stats">
-      <div class="stat" data-stat="mental">
-        <span class="name">멘탈</span>
-        <div class="bar"><i id="bar-mental" style="width:60%"></i></div>
-        <span class="val" id="val-mental">60</span>
-      </div>
-      <div class="stat" data-stat="team">
-        <span class="name">팀워크</span>
-        <div class="bar"><i id="bar-team" style="width:50%"></i></div>
-        <span class="val" id="val-team">50</span>
-      </div>
-      <div class="stat" data-stat="trust">
-        <span class="name">신뢰</span>
-        <div class="bar"><i id="bar-trust" style="width:50%"></i></div>
-        <span class="val" id="val-trust">50</span>
-      </div>
-    </div>
-    <div class="hud-right">
-      <span class="buff hidden" id="buff-chip">☕ 카페인 방어막</span>
-      <button class="hud-btn" id="btn-story"><span class="long">📝 내 썰로 하루</span><span class="short">📝 썰</span></button>
+    <div class="hud-row team-row" id="team-row">
+      <span class="team-tag">팀 컨디션</span>
+      <span class="tm" data-who="lee" data-lv="ok"><span class="tm-name">이 주임</span><span class="tm-bar"><i></i></span><span class="tm-state">양호</span></span>
+      <span class="tm" data-who="kim" data-lv="mid"><span class="tm-name">김 주임</span><span class="tm-bar"><i></i></span><span class="tm-state">지침</span></span>
+      <span class="tm" data-who="park" data-lv="ok"><span class="tm-name">박 대리</span><span class="tm-bar"><i></i></span><span class="tm-state">양호</span></span>
     </div>
   </div>
 
   <div id="toast"></div>
+
+  <!-- 돌발 카톡/메일 -->
+  <div id="ktoast" aria-live="polite">
+    <span class="kt-icon" id="kt-icon">💬</span>
+    <span class="kt-body">
+      <span class="kt-from" id="kt-from">이 주임</span>
+      <span class="kt-text" id="kt-text"></span>
+    </span>
+  </div>
+
+  <!-- 엔딩 콘페티 -->
+  <canvas id="fx"></canvas>
 
   <!-- 이동 / 행동 -->
   <div class="pads" id="pads">
@@ -413,7 +561,7 @@
   <!-- 인트로 -->
   <div class="overlay" id="intro">
     <div class="card">
-      <div class="logo">OFFICE SURVIVOR · V3</div>
+      <div class="logo">OFFICE SURVIVOR · V4</div>
       <h2>이번엔 챙기는 쪽입니다.<br />팀장의 사흘을 넘겨 보세요.</h2>
       <p>외식 프랜차이즈 본사 마케팅 팀장. 위에서는 숫자를 재촉하고, 아래에서는 팀원 셋이 기다립니다.
         배분하고, 수습하고, 보고하는 사흘의 선택이 마지막 엔딩을 정합니다.</p>
@@ -421,8 +569,11 @@
         <div><b>◀ ▶</b> 이동 · <b>Shift</b> 달리기 · 모바일은 화면 아래 패드</div>
         <div><b>Space / E</b> 행동 · 가까이 가면 말풍선이 뜹니다</div>
         <div><b>1일차 → 2일차 → 3일차</b> 선택이 다음 날 사건으로 돌아옵니다</div>
+        <div><b>🔊 / 🏆</b> 효과음 토글 · 엔딩 도감 <b>10종</b> 수집</div>
       </div>
       <div class="modal-actions">
+        <button class="btn ghost" id="btn-intro-sound">🔊 효과음</button>
+        <button class="btn ghost" id="btn-intro-col">🏆 엔딩 도감 <span id="intro-col-count">(0/10)</span></button>
         <button class="btn ghost hidden" id="btn-newgame">처음부터</button>
         <button class="btn primary" id="btn-start">출근하기 · 1일차 09:00</button>
       </div>
@@ -474,6 +625,7 @@
       <div class="ds-sub" id="ds-sub"></div>
       <div class="end-log" id="ds-log"></div>
       <div class="end-stats" id="ds-stats"></div>
+      <div class="end-team" id="ds-crew"></div>
       <div class="ds-night" id="ds-night"></div>
       <div class="ds-comment" id="ds-comment"></div>
       <div class="modal-actions">
@@ -497,8 +649,41 @@
       </details>
       <div class="end-tip" id="end-tip"></div>
       <div class="modal-actions">
+        <button class="btn ghost" id="btn-end-col">🏆 엔딩 도감</button>
         <button class="btn ghost" id="btn-ending-story">📝 내 썰로 새 하루</button>
         <button class="btn primary" id="btn-ending-retry">1일차부터 다시</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10초 미니액션 -->
+  <div class="overlay hidden" id="mini">
+    <div class="card">
+      <div class="mini-head">
+        <h3 id="mini-title">시안 검수 — 오탈자를 찾아라</h3>
+        <span class="mini-timer" id="mini-timer">8.0s</span>
+      </div>
+      <div class="mini-bar"><i id="mini-fill"></i></div>
+      <p class="mini-desc" id="mini-desc"></p>
+      <div class="mini-rounds" id="mini-rounds"></div>
+      <div class="mini-cards" id="mini-cards"></div>
+      <div class="mini-gauge hidden" id="mini-gauge">
+        <div class="mg-track" id="mg-track"><div class="mg-zone" id="mg-zone"></div><div class="mg-marker" id="mg-marker"></div></div>
+        <div class="mg-ticks"><span>1분 전</span><span>핵심 숫자</span><span>회의 종료</span></div>
+        <div class="mini-tap-row"><button class="btn primary" id="mini-tap">보고하기!</button></div>
+      </div>
+      <div class="status" id="mini-status"></div>
+    </div>
+  </div>
+
+  <!-- 엔딩 도감 -->
+  <div class="overlay hidden" id="collection">
+    <div class="card">
+      <h3>🏆 엔딩 도감 <span id="col-count">0/10</span></h3>
+      <p class="muted">사흘의 선택이 데려다준 결말들. 모은 엔딩은 이 기기에 저장되고, 새 하루를 시작해도 남습니다.</p>
+      <div class="col-grid" id="col-grid"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" id="btn-col-close">닫기</button>
       </div>
     </div>
   </div>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'office-survivor-v3-tl-20261129';
+const CACHE_NAME = 'office-survivor-v4-tl-20261129';
 const ASSETS = [
   './',
   './index.html',
