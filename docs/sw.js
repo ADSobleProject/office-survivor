@@ -1,11 +1,12 @@
-const CACHE_NAME = 'office-survivor-v6-tl-20261129';
+const CACHE_NAME = 'office-survivor-v8-open-20261129';
 const ASSETS = [
   './',
   './index.html',
   './content.js',
+  './content-open.js',
+  './art-extra.js',
   './game.js',
   './manifest.json',
-  './data/stage1.json',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
@@ -47,7 +48,7 @@ self.addEventListener('fetch', (e) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+        .catch(() => caches.match(req, { ignoreSearch: true }).then((cached) => cached || caches.match('./index.html')))
     );
     return;
   }

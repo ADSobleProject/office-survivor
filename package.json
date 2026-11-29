@@ -1,10 +1,13 @@
 {
-  "name": "office-survivor-mvp",
-  "version": "1.0.0",
-  "description": "현실 연동 2D 픽셀 회사 생활 시뮬레이터 MVP",
+  "name": "office-survivor",
+  "version": "8.0.0",
+  "description": "오피스 서바이버 — 팀장 시점 횡스크롤 직장 어드벤처 (선택 로컬 Gemini 프록시 서버)",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "sync": "node scripts/sync-docs.js",
+    "check": "node scripts/sync-docs.js --check",
+    "test:server": "node tests/server-fallback-test.js"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

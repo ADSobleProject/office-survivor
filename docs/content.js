@@ -271,6 +271,25 @@ window.OFFICE_CONTENT = (function () {
       teamA: {
         npc: 'lee',
         speaker: '10:35 · 팀원 자리 A',
+        /* v8: 1일차 놓침·코칭이 이 주임의 오늘을 바꾼다 (먼저 맞는 것 하나) */
+        variants: [
+          {
+            when: function (s) { return s.flags.missedLeeD1; },
+            lines: [
+              '이 주임이 노트북을 반쯤 닫은 채 앉아 있다. 어제 오전, 나는 이 자리에 끝내 오지 않았다.',
+              '이 주임: "어제 여쭤볼 데가 없어서 그냥 제 판단대로 했어요. 그게… 틀렸더라고요."',
+              '혼자 판단하게 둔 건 나다. 이 대화의 출발점은 거기다.'
+            ]
+          },
+          {
+            when: function (s) { return s.flags.coachedLee && !s.flags.vagueBanner; },
+            lines: [
+              '이 주임 모니터 옆에 어제 같이 적은 기준 세 줄이 포스트잇으로 붙어 있다.',
+              '이 주임: "기준대로 하니까 반은 맞았어요. 근데 나머지 반이 또 틀렸어요. 저 아직 멀었죠?"',
+              '어제보다 한 걸음 왔다. 본인은 그 한 걸음을 못 세고 있다.'
+            ]
+          }
+        ],
         lines: [
           '이 주임이 노트북을 반쯤 닫은 채 앉아 있다. 눈 밑이 어둡다.',
           '이 주임: "팀장님, 저 요즘 계속 틀리는 것 같아요. 다음엔 그냥 팀장님이 하시는 게…"',
@@ -298,6 +317,25 @@ window.OFFICE_CONTENT = (function () {
       pantry: {
         npc: 'kim',
         speaker: '12:15 · 탕비실',
+        /* v8: 1일차 탕비실 5분을 어떻게 썼는지가 김 주임의 오늘을 바꾼다 */
+        variants: [
+          {
+            when: function (s) { return s.flags.missedKimD1 || (s.flags.skipKim && !s.flags.chatKim); },
+            lines: [
+              '탕비실. 김 주임이 나를 보더니 컵라면을 들고 반 발짝 물러선다.',
+              '김 주임: "아, 괜찮아요. 어제 그냥… 혼자 해 봤어요. 밤 11시까지요."',
+              '어제 이 자리에서 5분을 아꼈다. 그 5분이 밤 두 시간이 되어 돌아왔다.'
+            ]
+          },
+          {
+            when: function (s) { return s.flags.listenKim || s.flags.chatKim; },
+            lines: [
+              '탕비실. 김 주임이 컵라면 대신 내 컵부터 내린다.',
+              '김 주임: "팀장님, 어제 말하다 보니 답 나온 거요. 오늘은 그게 또 막혔어요. 5분만 다시요."',
+              '어제의 5분이 오늘 먼저 말을 걸게 만들었다. 다만 어젯밤에도 남았다는 이야기는 들었다.'
+            ]
+          }
+        ],
         lines: [
           '탕비실. 김 주임이 컵라면을 들고 서 있다. 어제 11시까지 남았다는 이야기를 아까 들었다.',
           '김 주임: "어제 세 번 갈아엎었더니 이제 뭐가 맞는지 모르겠어요. 그냥… 밤에 다 했어요."',
@@ -317,7 +355,7 @@ window.OFFICE_CONTENT = (function () {
           mk('📷 커피 한 잔 인증하고 5분만 쉰다', [18, 6, 0], {
             photo: true, buff: 'caffeine',
             resultTitle: '☕ 카페인 방어막 재전개',
-            result: '내 컵을 찍어 올렸다. 방어막이 다시 전개됐다. 김 주임에게도 한 잔 내려줬다.\n이 5분이 오늘 오후를 버티게 한다. (멘탈 +18)'
+            result: '내 컵을 찍어 올렸다. 방어막이 다시 전개됐다. 김 주임에게도 한 잔 내려줬다.\n이 5분이 오늘 오후를 버티게 한다.'
           })
         ]
       },
@@ -325,6 +363,25 @@ window.OFFICE_CONTENT = (function () {
       meeting: {
         npc: 'vp',
         speaker: '14:02 · 회의실',
+        /* v8: 1일차 아침에 목표 근거를 물었다면 오늘 화이트보드가 다르다 */
+        variants: [
+          {
+            when: function (s) { return s.flags.askTarget; },
+            lines: [
+              '회의실엔 본사 사람이 셋. 화면에는 시식회 신청 현황이 떠 있다. 42 / 110.',
+              '본사: "목표를 110으로 낮췄다고 들었는데, 그래도 절반이 안 되네요."',
+              '월요일에 숫자를 협상해 둔 덕에 오늘의 질문은 하나 줄었다. 대신 그 숫자는 이제 내 숫자다.'
+            ]
+          },
+          {
+            when: function (s) { return s.flags.missedMeetingD1; },
+            lines: [
+              '회의실엔 본사 사람이 셋. 화면에는 시식회 신청 현황이 떠 있다. 42 / 150.',
+              '부대표: "어제 회의엔 왜 안 왔어? 150이 그대로 올라갔잖아."',
+              '어제 비운 자리가 오늘 첫 질문이 됐다. 여기서 수습해야 한다.'
+            ]
+          }
+        ],
         lines: [
           '회의실엔 본사 사람이 셋. 화면에는 시식회 신청 현황이 떠 있다. 42 / 150.',
           '본사: "이 속도면 금요일에 70명도 어렵지 않습니까. 작년엔 이맘때 120이었는데요."',
@@ -352,6 +409,25 @@ window.OFFICE_CONTENT = (function () {
       teamB: {
         npc: 'park',
         speaker: '16:42 · 복도',
+        /* v8: 1일차 발주를 누가 어떻게 했는지가 박 대리의 오늘을 바꾼다 */
+        variants: [
+          {
+            when: function (s) { return s.flags.postpone; },
+            lines: [
+              '복도. 박 대리가 뛰어온다. 숨이 차고, 표정이 굳어 있다.',
+              '박 대리: "어제 미룬 방문 시각이요, 내일 오전 9시로 확정됐답니다. 핫팩은 어제 발주가 늦어서 절반만 왔고요."',
+              '"내일로 넘기자"고 한 건 나다. 그 내일이 출근 시각과 같다.'
+            ]
+          },
+          {
+            when: function (s) { return s.flags.trustPark || s.flags.coachedPark; },
+            lines: [
+              '복도. 박 대리가 걸어온다. 손에 어제 만든 세 칸짜리 체크리스트가 들려 있다.',
+              '박 대리: "인플루언서 방문은 내일 오전 11시입니다. 핫팩은 체크리스트대로 받아서 절반 먼저 입고 확인했습니다. 남은 건 안내물이요."',
+              '어제 맡긴 일이 오늘 보고가 되어 왔다. 남은 건 하나다.'
+            ]
+          }
+        ],
         lines: [
           '복도. 박 대리가 뛰어온다. 숨이 차다.',
           '박 대리: "팀장님, 인플루언서 방문이 내일 오전 11시로 확정됐대요. 그런데 발주 온 핫팩이 절반만 왔고, 매장엔 안내물이 없습니다."',
@@ -444,6 +520,25 @@ window.OFFICE_CONTENT = (function () {
       teamA: {
         npc: 'lee',
         speaker: '10:30 · 팀원 자리 A',
+        /* v8: 2일차에 이 주임에게 한 말이 오늘 명찰 앞에서 돌아온다 */
+        variants: [
+          {
+            when: function (s) { return s.flags.takeOver || s.flags.missedLeeD2; },
+            lines: [
+              '이 주임 자리. 명찰 24개가 놓여 있다. 그런데 이 주임은 먼저 말을 꺼내지 않는다.',
+              '이 주임: "…명찰은 다 했습니다. 혹시 몰라서 4개 더요. 확인은 팀장님이 하실 거죠?"',
+              '"확인은 팀장님이"라는 말. 어제 내가 가져간 일이 이 사람에게 남긴 문장이다.'
+            ]
+          },
+          {
+            when: function (s) { return s.flags.honestFeedback || s.flags.coachGood; },
+            lines: [
+              '이 주임 자리. 명찰 24개 옆에 손으로 그린 체크표가 있다. 기준표의 칸을 그대로 따라 그렸다.',
+              '이 주임: "명찰 24개, 기준표대로 두 번 셌어요. 4개는 여분이에요. 이번엔 제가 먼저 확인했습니다."',
+              '어제 감정을 빼고 말한 기준이 오늘 이 사람의 체크표가 됐다.'
+            ]
+          }
+        ],
         lines: [
           '이 주임 자리. 책상 위에 명찰 24개가 가지런히 놓여 있다. 손으로 쓴 이름표까지.',
           '이 주임: "명찰 24개 맞죠? 지난번에 20인분 기준이라고 해서… 혹시 몰라 4개 더 했어요."',
@@ -471,6 +566,42 @@ window.OFFICE_CONTENT = (function () {
       pantry: {
         npc: 'kim',
         speaker: '12:15 · 탕비실',
+        /* v8: 2일차에 김 주임을 밀어붙였거나 놓쳤다면, 오늘은 사과할 기회가 생긴다 */
+        variants: [
+          {
+            when: function (s) { return s.flags.pushKim || s.flags.missedKimD2; },
+            lines: [
+              '탕비실. 리허설은 20분 뒤. 김 주임이 컵을 들고 있지만 내 쪽으로 오지 않는다.',
+              '김 주임: "안내물 최종본은 어젯밤에 올렸어요. …이번 주만 버티면 되는 거죠?"',
+              '내가 한 말이 그대로 돌아왔다. 이번 주만, 이번 주만.'
+            ],
+            choices: [
+              mk('"이번 주만" 한 말을 사과한다', [-4, 14, -2], {
+                flag: 'apologizeKim',
+                resultTitle: '사과는 업무다',
+                result: '"이번 주만 버티라고 한 거, 내가 잘못 말했어요. 다음 주 업무량은 같이 줄여요."\n김 주임이 컵을 내려놓고 한참 있다가 "네"라고 했다. 이번 "네"는 짧지 않았다.'
+              }),
+              mk('📷 컵을 찍어 마지막 방어막을 전개한다', [20, 4, 0], {
+                photo: true, buff: 'caffeine',
+                resultTitle: '☕ 마지막 카페인 방어막',
+                result: '내 컵을 찍어 올렸다. 사흘째 방어막.\n김 주임 컵은 아직 비어 있다.'
+              }),
+              mk('리허설 끝나고 얘기하자며 복귀', [-2, -8, 6], {
+                flag: 'skipTalk',
+                resultTitle: '나중은 잘 오지 않는다',
+                result: '"리허설 끝나고 얘기해요." 회의실로 먼저 갔다.\n리허설은 잘 끝났다. 그 얘기는 오늘 하지 못했다.'
+              })
+            ]
+          },
+          {
+            when: function (s) { return s.flags.careKim; },
+            lines: [
+              '탕비실. 리허설은 20분 뒤. 김 주임이 컵 두 개를 내려 하나를 건넨다.',
+              '김 주임: "어제 업무 줄여 주셔서 처음으로 9시 전에 잤어요. 그래서 안내물 오늘 아침에 한 번 더 봤어요."',
+              '사람을 먼저 고쳤더니, 일이 알아서 한 번 더 고쳐졌다.'
+            ]
+          }
+        ],
         lines: [
           '탕비실. 리허설은 20분 뒤. 오늘의 마지막 5분이다.',
           '김 주임이 내 컵을 먼저 내려서 건넨다. "팀장님, 어제 기준표 덕분에 덜 갈아엎었어요."',
@@ -485,7 +616,7 @@ window.OFFICE_CONTENT = (function () {
           mk('📷 컵을 찍어 마지막 방어막을 전개한다', [20, 4, 0], {
             photo: true, buff: 'caffeine',
             resultTitle: '☕ 마지막 카페인 방어막',
-            result: '내 컵을 찍어 올렸다. 사흘째 방어막. 이제 이건 거의 습관이다. (멘탈 +20)'
+            result: '내 컵을 찍어 올렸다. 사흘째 방어막. 이제 이건 거의 습관이다.'
           }),
           mk('컵만 들고 리허설 준비로 복귀', [-2, -4, 6], {
             flag: 'skipTalk',
@@ -498,6 +629,25 @@ window.OFFICE_CONTENT = (function () {
       meeting: {
         npc: 'vp',
         speaker: '14:05 · 회의실',
+        /* v8: 2일차 회의에서 꺼낸 카드가 오늘 부대표의 첫 질문이 된다 */
+        variants: [
+          {
+            when: function (s) { return s.flags.planMeeting; },
+            lines: [
+              '회의실. 화면에는 신청 78명, 상담 예약 31건, 광고 전환 4.1%.',
+              '부대표: "어제 68에서 84 사이라고 했지? 78이면 정확히 가운데네. 그래서 이번 주에 뭘 더 할 건데? 1장으로."',
+              '어제 말한 숫자가 오늘 나를 지켜 준다. 이제 1장에 누구 이름을 넣을지만 남았다.'
+            ]
+          },
+          {
+            when: function (s) { return s.flags.coverTeam; },
+            lines: [
+              '회의실. 화면에는 신청 78명, 상담 예약 31건, 광고 전환 4.1%.',
+              '부대표가 입을 열기 전에 박 대리가 먼저 말한다. "어제 팀장님이 다 맞으셨는데, 발주 늦은 건 제 쪽 일정이었습니다."',
+              '어제 내가 가렸던 팀이 오늘은 나를 가린다. 이 1장에 누구 이름을 넣을지는 내가 정한다.'
+            ]
+          }
+        ],
         lines: [
           '회의실. 리허설 20분. 화면에는 신청 78명, 상담 예약 31건, 광고 전환 4.1%.',
           '부대표: "숫자는 봤어. 그래서 이번 주에 뭘 더 할 건데? 1장으로."',
@@ -525,6 +675,25 @@ window.OFFICE_CONTENT = (function () {
       teamB: {
         npc: 'park',
         speaker: '16:45 · 복도',
+        /* v8: 2일차 현장을 어떻게 넘겼는지가 오늘 박 대리의 보고를 바꾼다 */
+        variants: [
+          {
+            when: function (s) { return s.flags.pushMorning || s.flags.missedParkD2; },
+            lines: [
+              '복도. 박 대리가 벽에 기대 서 있다. 오늘 아침 8시부터 핫팩 상자와 안내물을 혼자 날랐다.',
+              '박 대리: "방문은 어떻게든 끝냈습니다. 핫팩 절반은 내일 오전이고요. …팀장님, 저 오늘은 좀 일찍 들어가도 될까요?"',
+              '그때 복도 끝에서 대표님이 지나간다. 발걸음이 반 박자 느려진다.'
+            ]
+          },
+          {
+            when: function (s) { return s.flags.empowerPark; },
+            lines: [
+              '복도. 현장에서 사진이 올라온다. 어제 받은 리스크 표 네 칸이 전부 초록색이다.',
+              '박 대리: "핫팩, 안내물, 명찰, 동선. 막힌 것 하나도 없이 끝났습니다. 다음 매장 오픈도 제가 해 보고 싶습니다."',
+              '그때 복도 끝에서 대표님이 지나간다. 발걸음이 반 박자 느려진다.'
+            ]
+          }
+        ],
         lines: [
           '복도. 현장에서 사진이 올라온다. 게시대 앞에 사람이 서 있고, 배너가 제 크기로 걸려 있다.',
           '박 대리: "핫팩 절반은 내일 오전 도착 확정입니다. 안내물도 다 나갔고요. 팀장님, 저희 오늘 좀 잘한 것 같습니다."',
@@ -962,7 +1131,46 @@ window.OFFICE_CONTENT = (function () {
     miniProofPass:  { lee: 6, kim: 4 },
     miniProofFail:  { lee: -6, kim: -5 },
     miniTimingPass: { park: 3, lee: 3 },
-    miniTimingFail: { park: -5, lee: -3 }
+    miniTimingFail: { park: -5, lee: -3 },
+
+    /* v8 — 3일차 탕비실 변형 선택지 */
+    apologizeKim:   { kim: 12, lee: 2 },
+
+    /* v8 — 외근 선택지 플래그 (crew를 선택지에 직접 갖지 않은 것만 값이 있다) */
+    ownerPromiseD1:   { park: 1 },
+    popSelfD1:        { park: -2 },
+    storeHandoffD1:   {},
+    setupSelfD2:      { park: -5 },
+    setupTogetherD2:  {},
+    setupQuickD2:     { park: -3 },
+    ownerSpeechD3:    { lee: -2 },
+    ownerPhotoD3:     {},
+    ownerToLeeD3:     {},
+    printerFixSelfD1: { lee: -6 },
+    printerCallLeeD1: {},
+    printerSpecD1:    { lee: 1 },
+    reprintPaidD2:    { lee: -2 },
+    reprintWithLeeD2: {},
+    reprintSkipD2:    { park: -3 },
+    proofSelfD2:      { kim: -3 },
+    proofKimD2:       {},
+    proofSkipD2:      {},
+    tagsFixD3:        { lee: 2 },
+    tagsSpareD3:      {},
+    tagsAsIsD3:       { lee: -3 },
+    venueTwoRoundsD2: { park: 2 },
+    venueTwoMenusD2:  {},
+    venueToParkD2:    {},
+    venueWalkD3:      { park: -2 },
+    venueTrustParkD3: {},
+    venuePhotoD3:     { park: -5 },
+
+    /* v8 — 구역 행동 · 놓친 사건 플래그 (컨디션 변화는 행동/missed의 crew에 이미 있음 → 중복 방지용 빈 값) */
+    sharedBoard: {}, reportedUp: {}, coachedLee: {}, caredLee: {}, coachedKim: {}, chatKim: {},
+    prepMeeting: {}, huddle: {}, coachedPark: {}, caredPark: {}, ownerCall: {},
+    missedDeskD1: {}, missedLeeD1: {}, missedKimD1: {}, missedMeetingD1: {}, missedParkD1: {},
+    missedDeskD2: {}, missedLeeD2: {}, missedKimD2: {}, missedMeetingD2: {}, missedParkD2: {},
+    missedDeskD3: {}, missedLeeD3: {}, missedKimD3: {}, missedMeetingD3: {}, missedParkD3: {}
   };
 
   /* ==========================================================================
@@ -1064,6 +1272,8 @@ window.OFFICE_CONTENT = (function () {
     EARLY: EARLY,
     teamOutcome: teamOutcome,
     effHint: effHint,
+    /* v7: AI·썰 하루의 사진 인증 보상 — 내장 1일차 탕비실 값([22,2,0])에 같은 계수를 적용한 실제 효과 */
+    PHOTO_EFFECT: mk('', [22, 2, 0]).effects,
     buildMockDay: buildMockDay,
     CREW_START: CREW_START,
     CREW_META: CREW_META,

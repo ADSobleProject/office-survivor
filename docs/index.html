@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>오피스 서바이버 v6 — 팀장의 사흘</title>
+  <title>오피스 서바이버 v8 — 팀장의 사흘</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icons/icon-192.png" />
   <meta name="theme-color" content="#12161f" />
@@ -434,6 +434,48 @@
     .end-log .z { color: var(--accent); font-weight: 800; flex: 0 0 62px; line-height: 1.45; word-break: keep-all; }
     .end-tip { font-size: 11.5px; color: #ffd76a; background: rgba(255, 193, 7, 0.08); border-radius: 8px; padding: 8px 10px; margin-bottom: 14px; line-height: 1.5; }
 
+
+    /* ---------------- v8 업무 보드 ---------------- */
+    #board {
+      position: fixed; left: 12px; top: calc(var(--hud-h) + 36px); z-index: 18; width: 236px;
+      background: rgba(10, 14, 22, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 11px;
+      padding: 6px 8px 7px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32); backdrop-filter: blur(3px);
+    }
+    #board-head { all: unset; cursor: pointer; display: flex; align-items: center; gap: 6px; width: 100%;
+      font-size: 11px; font-weight: 900; color: #e8eef8; }
+    #board-head #board-count { color: #7df3ae; }
+    #board-head .bd-fold { margin-left: auto; color: #9fb0c6; }
+    #board.folded #board-list { display: none; }
+    #board.folded .bd-fold { transform: rotate(-90deg); }
+    #board-list { display: grid; gap: 6px; margin-top: 6px; max-height: 46vh; overflow-y: auto; }
+    .bd-row { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 8px; padding: 5px 7px; }
+    .bd-top { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; font-weight: 800; color: #eaf2ff; }
+    .bd-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bd-due { flex: 0 0 auto; color: #ffd76a; font-variant-numeric: tabular-nums; }
+    .bd-bar { height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.14); margin: 4px 0 3px; overflow: hidden; }
+    .bd-bar > i { display: block; height: 100%; border-radius: 99px; background: #7cc4ff; transition: width .4s ease; }
+    .bd-meta { display: flex; justify-content: space-between; font-size: 9.5px; color: #9fb0c6; font-weight: 700; }
+    .bd-row.warn { border-color: rgba(255, 180, 84, 0.65); }
+    .bd-row.warn .bd-bar > i { background: #ffb454; }
+    .bd-row.done { opacity: 0.62; }
+    .bd-row.done .bd-bar > i { background: #46d67d; }
+    .bd-row.miss { opacity: 0.6; border-color: rgba(255, 107, 138, 0.5); }
+    .bd-row.miss .bd-bar > i { background: #ff6b8a; }
+    .bd-empty { font-size: 10.5px; color: #9fb0c6; }
+    .ds-receipt { font-family: ui-monospace, Consolas, monospace; background: #fbf6e8; color: #2b2a26; border-radius: 6px; padding: 8px 10px 9px; margin: 8px 0 6px; font-size: 11px; box-shadow: inset 0 -3px 0 rgba(0,0,0,.06); }
+    .ds-receipt .rc-head { font-weight: 900; border-bottom: 1px dashed #b9ae94; padding-bottom: 4px; margin-bottom: 4px; }
+    .ds-receipt .rc-row { display: flex; gap: 6px; line-height: 1.6; }
+    .ds-receipt .rc-dots { flex: 1; border-bottom: 1px dotted #b9ae94; margin-bottom: 5px; }
+    .ds-receipt .rc-note { border-top: 1px dashed #b9ae94; margin-top: 4px; padding-top: 4px; font-family: inherit; color: #6a4b12; font-weight: 700; line-height: 1.45; }
+    .dlg-choices.menu { max-height: 44vh; overflow-y: auto; padding-right: 2px; }
+    .choice.beat { border-color: rgba(108, 243, 164, 0.6); background: rgba(108, 243, 164, 0.10); }
+    .choice.beat .label { color: #b7ffd2; }
+    @media (max-height: 470px) {
+      #board { top: calc(var(--hud-h) + 30px); width: 200px; padding: 4px 6px 5px; }
+      #board-list { max-height: 38vh; }
+      .bd-top { font-size: 10px; }
+    }
+
     /* ---------------- 작은 화면(모바일 가로 844×390) ---------------- */
     @media (max-height: 470px) {
       :root { --hud-h: 58px; }
@@ -562,6 +604,12 @@
     </div>
   </div>
 
+  <!-- v8: 업무 보드 -->
+  <div id="board">
+    <button id="board-head" type="button" aria-expanded="true">📋 업무 <span id="board-count">0/0</span><span class="bd-fold">▾</span></button>
+    <div id="board-list"></div>
+  </div>
+
   <div id="toast"></div>
 
   <!-- 돌발 카톡/메일 -->
@@ -605,15 +653,15 @@
   <!-- 인트로 -->
   <div class="overlay" id="intro">
     <div class="card">
-      <div class="logo">OFFICE SURVIVOR · V5</div>
+      <div class="logo">OFFICE SURVIVOR · V8</div>
       <h2>이번엔 챙기는 쪽입니다.<br />팀장의 사흘을 넘겨 보세요.</h2>
       <p>외식 프랜차이즈 본사 마케팅 팀장. 위에서는 숫자를 재촉하고, 아래에서는 팀원 셋이 기다립니다.
-        배분하고, 수습하고, 보고하는 사흘의 선택이 마지막 엔딩을 정합니다.</p>
+        <b>순서는 자유, 시간이 자원</b> — 직접 할지, 맡길지, 회의를 끌지, 현장으로 나갈지 당신이 정합니다.</p>
       <div class="how">
         <div><b>◀ ▶</b> 이동 · <b>Shift</b> 달리기 · 모바일은 화면 아래 패드</div>
-        <div><b>Space / E</b> 행동 · 가까이 가면 말풍선이 뜹니다</div>
-        <div><b>1일차 → 2일차 → 3일차</b> 선택이 다음 날 사건으로 돌아옵니다</div>
-        <div><b>🔊 / 🏆</b> 효과음 토글 · 엔딩 도감 <b>10종</b> 수집</div>
+        <div><b>Space / E</b> 아무 자리에서나 행동 메뉴 · 걷는 것도 시간(60px = 1분)</div>
+        <div><b>📋 업무 보드</b> 마감 전 완료 · <b>❗</b> 시간 창 안에 가야 열리는 사건 · <b>🛗</b> 외근·퇴근·야근</div>
+        <div><b>1일차 → 2일차 → 3일차</b> 선택·놓친 일이 다음 날로 돌아옵니다 · 🏆 엔딩 도감</div>
       </div>
       <div class="modal-actions">
         <button class="btn ghost" id="btn-intro-key" data-open-key="1">🔑 AI 키</button>
@@ -665,7 +713,7 @@
     <div class="card">
       <h3>📷 현실 인증 — 카페인 방어막</h3>
       <p id="photo-desc">지금 손에 든 컵이나 음료를 찍어 올리면 <b>카페인 방어막</b>이 전개됩니다.
-        멘탈 +25, 그리고 오후 회의실에서 히든 선택지가 열립니다.</p>
+        멘탈이 회복되고, 오후 회의실에서 히든 선택지가 열립니다.</p>
       <div class="photo-frame" id="photo-preview">☕</div>
       <div class="photo-ai" id="photo-ai">🎮 자체 판정(Mock)</div>
       <p class="photo-note">사내 보안: 모니터 화면 · 사원증 · 문서는 찍지 마세요. 컵이나 음료만.</p>
@@ -753,11 +801,15 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+        /* v7: SW 스크립트 자체는 HTTP 캐시를 거치지 않게 — 옛 SW가 남아 캐시가 꼬이는 일 방지 */
+        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
       });
     }
   </script>
-  <script src="./content.js"></script>
-  <script src="./game.js"></script>
+  <!-- v7~: 스크립트에 버전 쿼리 — 옛 서비스워커 캐시의 game.js가 섞여 나오는 일 원천 차단(배포마다 함께 올린다) -->
+  <script src="./content.js?v=8"></script>
+  <script src="./content-open.js?v=8"></script>
+  <script src="./art-extra.js?v=8"></script>
+  <script src="./game.js?v=8"></script>
 </body>
 </html>

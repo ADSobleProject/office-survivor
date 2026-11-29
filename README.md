@@ -122,12 +122,15 @@ v6은 **Gemini 모델 자동 탐색·폴백**입니다. 모델명을 하나로 �
 
 | 경로 | 설명 |
 | --- | --- |
-| `server.js` | Express 정적 서버 + Gemini API 3개 엔드포인트(선택) — `generate-stage`(v1 호환), `verify-photo`, `generate-day` |
+| `server.js` | Express 정적 서버 + Gemini API 2개 엔드포인트(선택) — `verify-photo`, `generate-day` · v7부터 브라우저와 같은 모델 자동 폴백 (`.env`의 `GEMINI_MODEL`로 1순위 지정 가능) |
 | `public/index.html` | HUD(2줄: 스탯 · 팀 컨디션) · 대화 패널 · 미니액션 · 엔딩 도감 · 일차 결산 · 모달 (모바일 844×390 대응 CSS) |
+| `public/content-open.js` | v8 열린 하루 데이터: 구역 행동·업무·사건 시간 창·외근·추가 엔딩 (`window.OFFICE_OPEN`) |
+| `public/art-extra.js` | v8 아트: 캐릭터 렌더러·외근 거리 배경 (`window.OFFICE_ART`) |
 | `public/content.js` | 구역 좌표, 1~3일차 시나리오(분기 variants), 엔딩/조기 엔딩, 팀원 컨디션 표, 돌발 카톡, 미니액션 데이터, 썰 엔진 |
 | `public/game.js` | 게임 루프 · 사무실 렌더러 · 신디사이저 · FX(플로팅/흔들림/콘페티) · 이벤트/스탯/팀 컨디션/미니액션/도감/저장 |
-| `public/sw.js` | 서비스워커 (캐시 `office-survivor-v6-tl-20261129`, 문서·스크립트는 네트워크 우선) |
-| `docs/` | GitHub Pages 배포용 사본 — `public/`과 동일 (`cp -r public/. docs/`) |
+| `public/sw.js` | 서비스워커 (캐시 `office-survivor-v8-open-20261129`, 문서·스크립트는 네트워크 우선) |
+| `docs/` | GitHub Pages 배포용 사본 — `public/`과 동일 (`npm run sync`, 검증만은 `npm run check`) |
+| `scripts/sync-docs.js` | `public/` → `docs/` 미러 동기화·검증 (윈도우·맥·리눅스 공통) |
 
 ## 검증 (headless Chromium)
 
@@ -202,11 +205,34 @@ v4 검증(그대로 유지):
 - 캐시 `office-survivor-v6-tl-20261129`, 제목 v6, `tests/gemini-fallback-test.py` 추가
 - 배포: <https://adsobleproject.github.io/office-survivor/?v=6>
 
+## v7 → v8 변경 요약 (열린 하루)
+
+- **순서 잠금 제거 → 시간이 자원**: 09:00~18:00(+야근 21:00까지). 어느 구역이든 언제든 들어가 **행동 메뉴**를 연다. 걷는 것도 시간(60px = 1분), 행동마다 15~120분
+- **업무 보드**: 일차별 업무 2~4개(진척도·마감). 직접 하기 / 팀원에게 맡기기(팀원 컨디션이 속도) / 코칭(속도 ×1.5) / 외근으로 처리. 마감 시 90% 이상이면 "마감 직전 완료"
+- **스토리 사건 = 시간 창**: 기존 1~3일차 사건 15개는 그대로, 순서 대신 ❗시간 창 안에 가야 열린다(14:00 회의는 정시 사건). 안 가면 **놓침** → 효과·플래그가 다음 날로 이어짐
+- **외근 3곳**(가맹점 매장·인쇄소·시식회장): 엘리베이터에서 출발, 왕복 이동 + 현장 3지선다, 거리 배경 아트
+- **퇴근·야근**: 17:30부터 퇴근, 18:00 자동 안내, 야근 1시간 = 업무 +40% · 멘탈 −5
+- **스토리 분기 확장**: 2·3일차 사건 분기 16개 추가(놓친 사건·위임·코칭·외근 결과 반영), 팀원 3인 성장 줄거리, 행동 기반 엔딩 4종 추가(도감 14칸)
+- **아트**: 캐릭터 렌더러 교체(역할별 소품·표정 4단계·걷기 모션), 외근 거리 3장면(낮/밤·지나가는 사람·차)
+- **리뷰 반영**: 한 팀원 몰아주기 방지(업무 수만큼 느려짐), 반복 행동 효과 절반, 퇴근 시 팀원 업무 18:00까지 진척 후 판정, 보드에 마감 예상치(⚠ 90% 미만), 결산 **시간 영수증**
+- 새 파일: `public/content-open.js`(열린 하루 데이터), `public/art-extra.js`(아트), `design/v8-open-day.md`(설계 계약)
+- 저장 키는 그대로(`office-survivor.v4.save`), 필드만 추가 — v7 이전 저장은 자동 변환
+- 캐시 `office-survivor-v8-open-20261129`
+
+## v6 → v7 변경 요약 (정리 릴리스)
+
+- **서버 모드 모델 폴백**: `server.js`도 브라우저와 같은 방식 — 1순위(`GEMINI_MODEL` 또는 `gemini-2.5-flash`) 404면 ListModels → 후보 5개 순차 재시도, 성공 모델 메모리 캐시. 401·403·429·5xx는 바로 실패
+- **사진 인증 보상 문구 = 실제 효과**: 모달 문구를 그 선택지의 실제 예상 증감(상한 곡선 반영)에서 생성(기존 고정 문구 "멘탈 +25"와 실제 +15 불일치 수정), 결과 문장 속 고정 수치 제거, AI·썰 하루의 사진 보상을 1일차와 같은 `PHOTO_EFFECT`로 통일
+- **캐시 꼬임 방지**: 스크립트 `?v=7` 쿼리, SW 등록 `updateViaCache:'none'`, 오프라인 폴백 `ignoreSearch`
+- **정리**: v1 유물 `data/stage1.json`·`/api/generate-stage` 삭제, 버전 표기(인트로·매니페스트·헤더·package.json) v7로 통일
+- **배포 도구**: `npm run sync` / `npm run check` (`scripts/sync-docs.js`)
+- 캐시 `office-survivor-v7-20261129`
+
 ## GitHub Pages 배포
 
 1. `main` 브랜치를 푸시합니다.
 2. 저장소 **Settings → Pages → Deploy from a branch**, Branch `main`, Folder `/docs`.
-3. `public/` 수정 후에는 `cp -r public/. docs/`로 `docs/`를 다시 맞춥니다.
+3. `public/` 수정 후에는 `npm run sync`로 `docs/`를 다시 맞춥니다(`node scripts/sync-docs.js`).
 
 문서·스크립트 요청은 서비스워커가 **네트워크 우선**으로 처리하므로, 캐시 버전을 올리면
 첫 새로고침에서 바로 새 버전이 보입니다(오프라인일 때만 캐시 사용).

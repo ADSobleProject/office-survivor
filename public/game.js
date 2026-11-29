@@ -1,5 +1,6 @@
 /* ============================================================================
- * 오피스 서바이버 v4 — 팀장 시점 · 3일 연속 스토리 + 연출/미니액션/도감
+ * 오피스 서바이버 v7 — 팀장 시점 · 3일 연속 스토리 + 연출/미니액션/도감
+ *   (v5 BYOK Gemini · v6 모델 자동 폴백 · v7 정리 릴리스: 버전 표기·사진 보상 문구·캐시 꼬임 방지)
  *
  *   전투 없음. 넓은 사무실을 좌우로 걸어 다니며 6개 구역(내 자리 → 팀원 자리 A →
  *   탕비실 → 회의실 → 복도·자판기 → 엘리베이터)의 사건을 만난다. 주인공은
@@ -251,7 +252,22 @@
     pendingSave: null,
     crew: Object.assign({}, C.CREW_START),
     miniDone: {},
-    lastMini: null
+    lastMini: null,
+    /* v8 열린 하루 */
+    clock: 540,            // 자정부터의 분 (09:00 = 540)
+    tasks: [],             // 오늘의 업무 { id, title, deadline, work, owner, rate, progress, done, missed, def }
+    beats: {},             // 스토리 사건 상태 { zoneId: 'pending' | 'done' | 'missed' }
+    used: {},              // 하루 한 번 행동 사용 기록
+    coached: {},           // 오늘 코칭한 팀원
+    fired: {},             // 오늘 이미 띄운 알림
+    counters: { outside: 0, delegated: 0, overtimeMin: 0, tasksDone: 0, tasksMissed: 0, beatsMissed: 0, coffee: 0 },
+    outside: null,         // 외근 중인 목적지 id
+    leaving: false,        // 퇴근 처리 중
+    leavePrompted: false,  // 18:00 퇴근/야근 안내를 띄웠는지
+    walkAcc: 0,            // 걸은 거리(px) → 60px마다 1분
+    usedCount: {},         // 오늘 행동별 사용 횟수 (두 번째부터 효과 절반)
+    minLog: {},            // 오늘 시간 영수증 { walk, work, team, story, outside, rest, admin, idle }
+    otToday: 0             // 오늘 야근 분
   };
 
   const player = { x: 300, dir: 1, walk: 0, moving: false, running: false, hold: 0 };
@@ -668,7 +684,12 @@
 
     if (ui.dialogue.classList.contains('hidden') === false) {
       if (k === ' ' || k === 'Enter') { e.preventDefault(); advanceDialogue(); return; }
-      if (/^[1-4]$/.test(k)) {
+      if (k === 'Escape' && (dlg.stage === 'menu' || dlg.stage === 'pick')) {
+        /* v8: 행동 메뉴는 ESC로 닫는다(선택 단계에서는 메뉴로 돌아감) */
+        if (dlg.stage === 'pick') openZoneMenu(dlg.zoneId); else closeDialogue();
+        return;
+      }
+      if (/^[1-9]$/.test(k)) {
         const btns = ui.dlgChoices.querySelectorAll('.choice');
         const b = btns[Number(k) - 1];
         if (b && !b.disabled) b.click();
@@ -720,25 +741,13 @@
   }
 
   let lastNear = null;
-  let lastHint = '';
+  let lastHint = null;   // v8: 첫 프레임에 HTML 기본 문구를 반드시 덮어쓴다
 
+  /* v8: 순서 잠금 없음 — 어느 구역이든 가서 행동한다. 상단 안내는 '지금 가장 급한 것' 하나 */
   function updateProximity() {
     const n = state.phase === 'explore' ? nearZone() : null;
-    const cur = n ? n.index : -1;
-    const ready = cur === state.step;
-    ui.action.classList.toggle('ready', ready);
-
-    let hint;
-    if (state.phase === 'explore') {
-      if (ready) hint = '';                        // 말풍선이 이미 안내하므로 상단 문구는 감춘다
-      else if (n) hint = n.index > state.step ? '🔒 ' + ZONES[n.index].timeLabel + '에 열립니다' : ZONES[n.index].name + ' · 이미 지나온 시간';
-      else {
-        const t = ZONES[state.step];
-        hint = '▶ ' + t.name + ' · ' + t.timeLabel + ' — 걸어가서 행동';
-      }
-    } else {
-      hint = '';
-    }
+    ui.action.classList.toggle('ready', !!n);
+    const hint = state.phase === 'explore' && !n ? urgentHint() : '';
     if (hint !== lastHint) {
       lastHint = hint;
       ui.hint.textContent = hint;
@@ -751,18 +760,631 @@
     if (state.phase !== 'explore') return;
     const n = nearZone();
     if (!n) {
-      toast('가까이 가서 행동해야 해요. ▶ ' + ZONES[state.step].name);
+      toast('가까운 자리로 가서 행동해요 — ' + (urgentHint() || '어디든 좋아요'));
       return;
     }
-    if (n.index > state.step) {
-      toast('🔒 아직 ' + n.zone.timeLabel + '. 지금은 ' + ZONES[state.step].name + ' 차례');
+    openZoneMenu(n.zone.id);
+  }
+
+  /* ==========================================================================
+   * 5-1. v8 열린 하루 — 시계 · 업무 보드 · 사건 시간 창 · 외근 · 야근
+   *   설계: design/v8-open-day.md   데이터: content-open.js (window.OFFICE_OPEN, 없어도 동작)
+   * ========================================================================*/
+  const OPEN = window.OFFICE_OPEN || {};
+  const DAY_START = 540, LEAVE_OK = 1050, WORK_END = 1080, HARD_END = 1260;
+  const PX_PER_MIN = 60;          // 60px 걸을 때마다 1분
+  const BEAT_COST = 30;           // 스토리 사건 하나에 드는 시간
+  const OVERTIME_PROGRESS = 40;   // 야근 1시간 = 업무 진척 +40%
+  const DEFAULT_BEATS = {
+    myDesk: { from: 540, until: 630 },
+    teamA: { from: 570, until: 900 },
+    pantry: { from: 660, until: 900 },
+    meeting: { at: 840, grace: 30 },
+    teamB: { from: 900, until: 1050 }
+  };
+  const DEFAULT_ACTIONS = {
+    myDesk: [
+      { id: 'deskWork', label: '직접 처리한다', desc: '업무 하나를 붙잡고 끝낸다', cost: 45, effects: [-3, 0, 1], work: 'pick', progress: 35 },
+      { id: 'deskMail', label: '메일·메신저 정리', desc: '밀린 연락부터 처리한다', cost: 20, effects: [-1, 0, 2], once: true }
+    ],
+    teamA: [{ id: 'leeDelegate', label: '이 주임에게 맡긴다', desc: '기준을 주고 업무를 넘긴다', cost: 15, effects: [0, 2, 0], delegate: 'lee', work: 'pick' }],
+    pantry: [{ id: 'coffee', label: '커피 한 잔', desc: '5분이라도 숨을 돌린다', cost: 15, effects: [4, 0, 0] }],
+    meeting: [{ id: 'prebrief', label: '윗선에 미리 공유', desc: '진행 상황을 짧게 보고한다', cost: 25, effects: [-1, 0, 3], once: true }],
+    teamB: [{ id: 'parkDelegate', label: '박 대리에게 맡긴다', desc: '현장 일을 넘긴다', cost: 15, effects: [0, 2, 0], delegate: 'park', work: 'pick' }],
+    elevator: [{ id: 'breath', label: '옥상에서 바람 쐬기', desc: '잠깐 머리를 비운다', cost: 20, effects: [5, 0, -1], once: true }]
+  };
+  const DEFAULT_DAY = { tasks: [], beats: DEFAULT_BEATS, missed: {}, outside: [] };
+  const CREW_NAME = {};
+  CREW.forEach((m) => { CREW_NAME[m.id] = m.name; });
+
+  const pad2 = (n) => (n < 10 ? '0' : '') + n;
+  /* 받침에 따라 조사 고르기: josa('이 주임','와','과') → '이 주임과' */
+  function josa(word, noBatchim, batchim) {
+    const ch = String(word).trim().slice(-1).charCodeAt(0);
+    if (ch < 0xac00 || ch > 0xd7a3) return word + noBatchim;
+    return word + (((ch - 0xac00) % 28) ? batchim : noBatchim);
+  }
+  function fmtClock(min) { const m = Math.round(min); return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60); }
+  function effOf(arr) {
+    if (!arr) return {};
+    if (!Array.isArray(arr)) return arr;
+    return { mental: arr[0] || 0, team: arr[1] || 0, trust: arr[2] || 0 };
+  }
+  function safeWhen(fn, s) { try { return !!fn(s); } catch (e) { return false; } }
+
+  function openDef() {
+    if (state.isCustom) return OPEN.CUSTOM_DAY || DEFAULT_DAY;
+    return (OPEN.DAYS && OPEN.DAYS[state.dayIndex]) || DEFAULT_DAY;
+  }
+  function zoneActions(zoneId) {
+    const base = (OPEN.ZONE_ACTIONS && OPEN.ZONE_ACTIONS[zoneId]) || DEFAULT_ACTIONS[zoneId] || [];
+    const extra = (openDef().actions && openDef().actions[zoneId]) || [];
+    return base.concat(extra);
+  }
+  function zoneName(zoneId) {
+    if (zoneId && zoneId.indexOf('out:') === 0) {
+      const d = OPEN.OUTSIDE && OPEN.OUTSIDE[zoneId.slice(4)];
+      return d ? '외근 · ' + d.name : '외근';
+    }
+    const i = zoneIndex(zoneId);
+    return i >= 0 ? ZONES[i].name : zoneId;
+  }
+
+  /* ---------- 하루 시작 ---------- */
+  function initOpenDay() {
+    const def = openDef();
+    state.clock = DAY_START;
+    state.displayHour = state.hourTarget = DAY_START / 60;
+    state.used = {};
+    state.coached = {};
+    state.fired = {};
+    state.outside = null;
+    state.leaving = false;
+    state.leavePrompted = false;
+    state.walkAcc = 0;
+    state.usedCount = {};
+    state.minLog = {};
+    state.otToday = 0;
+    const s = snapshot();
+    state.tasks = (def.tasks || []).filter((t) => !t.when || safeWhen(t.when, s)).map((t) => ({
+      id: t.id, title: t.title, deadline: t.deadline || WORK_END, work: t.work || 100,
+      owner: t.owner || 'me', rate: t.rate || 0.5, progress: 0, done: false, missed: false, def: t
+    }));
+    state.beats = {};
+    const beats = def.beats || DEFAULT_BEATS;
+    Object.keys(beats).forEach((z) => { if (state.day.zones && state.day.zones[z]) state.beats[z] = 'pending'; });
+    renderBoard();
+  }
+
+  /* ---------- 스토리 사건 시간 창 ---------- */
+  function beatWin(zoneId) {
+    const b = (openDef().beats || DEFAULT_BEATS)[zoneId];
+    if (!b) return null;
+    if (b.at != null) return { from: b.at - 30, until: b.at + (b.grace == null ? 30 : b.grace), at: b.at };
+    return { from: b.from == null ? DAY_START : b.from, until: b.until == null ? WORK_END : b.until };
+  }
+  function beatStatus(zoneId) {
+    const st = state.beats[zoneId];
+    if (!st) return 'none';
+    if (st !== 'pending') return st;
+    const w = beatWin(zoneId);
+    if (!w) return 'none';
+    if (state.clock < w.from) return 'upcoming';
+    if (state.clock > w.until) return 'missed';
+    return 'open';
+  }
+
+  /* ---------- 업무 ---------- */
+  function crewSpeed(id) {
+    const v = state.crew[id] || 0;
+    return (v / 70) * (v < 40 ? 0.5 : 1) * (state.coached[id] ? 1.5 : 1);
+  }
+  /* 한 사람에게 몰아주면 느려진다: 맡은 미완료 업무 수^0.7 로 나눔 · 업무별 적성(def.fit) 배수 */
+  function crewLoad(id) { return openTasks(id).length || 1; }
+  function taskRate(t) {
+    if (t.owner === 'me') return 0;
+    const fit = (t.def.fit && t.def.fit[t.owner]) || 1;
+    return t.rate * crewSpeed(t.owner) * fit / Math.pow(crewLoad(t.owner), 0.7);
+  }
+  /* 지금 속도로 마감 때 몇 %가 될지 (보드·선택 화면의 예상치) */
+  function forecastPct(t) {
+    const until = Math.max(0, Math.min(t.deadline, WORK_END) - state.clock);
+    return Math.min(100, Math.round((t.progress + taskRate(t) * until) / t.work * 100));
+  }
+  function openTasks(filterOwner) {
+    return state.tasks.filter((t) => !t.done && !t.missed && (!filterOwner || t.owner === filterOwner));
+  }
+  function addProgress(t, amount) {
+    if (!t || t.done || t.missed) return;
+    t.progress = Math.min(t.work, t.progress + amount);
+    if (t.progress >= t.work) completeTask(t);
+  }
+  function crewApply(map) {
+    if (!map) return;
+    for (const id in map) crewAdd(id, map[id]);
+    crewCrisisCheck();
+    renderCrew();
+  }
+  /* 업무 결과의 팀원 컨디션 변화는 그 업무를 실제로 맡은 사람에게만 */
+  function ownerOnly(map, owner) {
+    if (!map || owner === 'me' || map[owner] == null) return null;
+    const o = {};
+    o[owner] = map[owner];
+    return o;
+  }
+  function completeTask(t, close) {
+    if (t.done || t.missed) return;
+    t.done = true;
+    t.progress = t.work;
+    state.counters.tasksDone++;
+    const diffs = applyStats(effOf(t.def.onDone));
+    crewApply(ownerOnly(t.def.crewDone, t.owner));
+    setFlag(t.def.doneFlag || null, diffs);
+    state.dayLog.push({ day: state.dayIndex + 1, dayBadge: state.day.badge, zone: '업무', label: '✅ ' + t.title + ' 완료' });
+    toast('✅ ' + t.title + (close ? ' — 마감 직전에 겨우 맞췄다' : ' — 완료') + ' (' + fmtClock(state.clock) + ')', 2400);
+    SND.good();
+    renderBoard();
+  }
+  function missTask(t, why) {
+    if (t.done || t.missed) return;
+    t.missed = true;
+    state.counters.tasksMissed++;
+    const diffs = applyStats(effOf(t.def.onMiss || [-3, -2, -4]));
+    crewApply(ownerOnly(t.def.crewMiss, t.owner));
+    setFlag(t.def.missFlag || null, diffs);
+    state.dayLog.push({ day: state.dayIndex + 1, dayBadge: state.day.badge, zone: '업무', label: '❌ ' + t.title + ' — ' + (why || '마감을 놓쳤다') });
+    toast('❌ ' + t.title + ' — ' + (why || '마감을 놓쳤다'), 2800);
+    SND.bad();
+    renderBoard();
+  }
+
+  /* ---------- 놓친 사건 ---------- */
+  function missBeat(zoneId) {
+    if (state.beats[zoneId] !== 'pending') return;
+    state.beats[zoneId] = 'missed';
+    state.counters.beatsMissed++;
+    const m = (openDef().missed || {})[zoneId] || { effects: [0, -2, -2], text: '그 자리의 일은 결국 나 없이 흘러갔다.' };
+    const diffs = applyStats(effOf(m.effects));
+    crewApply(m.crew);
+    setFlag(m.flag || null, diffs);
+    state.dayLog.push({ day: state.dayIndex + 1, dayBadge: state.day.badge, zone: zoneName(zoneId), label: '⏳ 놓침 — ' + (m.text || '시간 안에 가지 못했다') });
+    toast('⏳ ' + zoneName(zoneId) + ' — ' + (m.text || '놓쳤다'), 3000);
+    state.early = state.early || earlyCheck();
+  }
+
+  /* ---------- 시계 ---------- */
+  function tickMinute() {
+    state.clock++;
+    const now = state.clock;
+    // 팀원에게 맡긴 업무가 시간과 함께 진척된다
+    for (const t of state.tasks) {
+      if (t.done || t.missed) continue;
+      if (t.owner !== 'me') addProgress(t, taskRate(t));
+      if (!t.done && t.deadline >= WORK_END && now === WORK_END - 30) toast('⏰ 30분 뒤 퇴근 시간 — ' + t.title + ' ' + Math.round(t.progress / t.work * 100) + '%', 2400);
+      if (!t.done && t.deadline < WORK_END) {
+        if (now === t.deadline - 30) toast('⏰ 30분 뒤 마감 — ' + t.title + ' (' + Math.round(t.progress / t.work * 100) + '%)', 2400);
+        if (now >= t.deadline) {
+          if (t.progress >= t.work * 0.9) { t.progress = t.work; completeTask(t, true); }   // 90%↑면 마감 직전에 겨우 맞춘다
+          else missTask(t);
+        }
+      }
+    }
+    // 업무를 두 개 이상 떠안은 팀원은 30분마다 조금씩 지친다
+    if (now % 30 === 0) {
+      CREW.forEach((m) => { if (openTasks(m.id).length >= 2) crewAdd(m.id, -1); });
+      renderCrew();
+    }
+    // 사건 시간 창
+    for (const z in state.beats) {
+      if (state.beats[z] !== 'pending') continue;
+      const w = beatWin(z);
+      if (!w) continue;
+      if (w.at != null) {
+        if (now === w.at - 10 && !state.fired['pre' + z]) { state.fired['pre' + z] = 1; toast('⏰ 10분 뒤 ' + zoneName(z) + ' — ' + fmtClock(w.at), 2600); }
+        if (now === w.at && !state.fired['at' + z]) {
+          state.fired['at' + z] = 1;
+          showPing({ icon: '📅', from: zoneName(z), text: fmtClock(w.at) + ' 시작합니다. 지금 와 주세요.' });
+        }
+      } else if (now === w.from && w.from > DAY_START && !state.fired['open' + z]) {
+        state.fired['open' + z] = 1;
+        const legacy = !openDef().pings && (C.PING[state.dayIndex] || {})[z];
+        if (legacy) showPing(legacy);
+        else toast('❗ ' + zoneName(z) + '에 일이 생겼다', 2200);
+      }
+      if (now > w.until) missBeat(z);
+    }
+    // 시각 알림 (돌발 카톡·메일)
+    (openDef().pings || []).forEach((p, i) => {
+      if (p.at === now && !state.fired['p' + i]) { state.fired['p' + i] = 1; showPing(p); }
+    });
+  }
+
+  function advanceClock(mins, cat) {
+    const n = Math.max(0, Math.round(mins || 0));
+    if (n) state.minLog[cat || 'idle'] = (state.minLog[cat || 'idle'] || 0) + Math.min(n, Math.max(0, HARD_END - state.clock));
+    for (let i = 0; i < n; i++) {
+      if (state.phase === 'ending' || state.clock >= HARD_END) break;
+      tickMinute();
+    }
+    state.hourTarget = state.clock / 60;
+    renderBoard();
+    if (!state.early) state.early = earlyCheck();
+  }
+
+  /* 행동·이동이 끝난 뒤: 조기 엔딩 / 18:00 퇴근 안내 */
+  function afterTick() {
+    if (state.phase === 'ending') return;
+    if (state.early) { showEnding(true); return; }
+    if (state.phase === 'explore' && !state.leaving && state.clock >= WORK_END && !state.leavePrompted) {
+      state.leavePrompted = true;
+      openLeave(true);
+    }
+  }
+
+  /* 지금 가장 급한 것 한 줄 */
+  function urgentHint() {
+    const items = [];
+    for (const z in state.beats) {
+      const st = beatStatus(z);
+      const w = beatWin(z);
+      if (st === 'open') items.push({ t: w.until, text: '❗ ' + zoneName(z) + (w.at != null ? ' (' + fmtClock(w.at) + ')' : ' · ' + fmtClock(w.until) + '까지') });
+      else if (st === 'upcoming' && w.at != null && w.at - state.clock <= 60) items.push({ t: w.at, text: '⏰ ' + fmtClock(w.at) + ' ' + zoneName(z) });
+    }
+    openTasks().forEach((t) => {
+      items.push({ t: t.deadline + 5, text: '📋 ' + t.title + ' ' + Math.round(t.progress / t.work * 100) + '% · ' + (t.deadline >= WORK_END ? '오늘 중' : fmtClock(t.deadline)) });
+    });
+    if (state.clock >= LEAVE_OK) items.push({ t: WORK_END + 1, text: '🛗 엘리베이터에서 퇴근할 수 있어요' });
+    items.sort((a, b) => a.t - b.t);
+    return items.length ? items[0].text : '';
+  }
+
+  /* ---------- 업무 보드 (HUD) ---------- */
+  function renderBoard() {
+    const el = $('board');
+    if (!el) return;
+    const list = $('board-list');
+    const done = state.tasks.filter((t) => t.done).length;
+    $('board-count').textContent = done + '/' + state.tasks.length;
+    if (!state.tasks.length) { list.innerHTML = '<div class="bd-empty">오늘은 정해진 업무가 없다</div>'; return; }
+    list.innerHTML = state.tasks.map((t) => {
+      const pct = Math.round(t.progress / t.work * 100);
+      const who = t.owner === 'me' ? '나' : (CREW_NAME[t.owner] || t.owner);
+      const due = t.deadline >= WORK_END ? '오늘 중' : fmtClock(t.deadline);
+      const cls = t.done ? 'done' : t.missed ? 'miss' : (t.deadline < WORK_END && t.deadline - state.clock <= 60 ? 'warn' : '');
+      return '<div class="bd-row ' + cls + '" title="' + String(t.def.note || '').replace(/"/g, '&quot;') + '"><div class="bd-top"><span class="bd-title">' +
+        (t.done ? '✅ ' : t.missed ? '❌ ' : '') + t.title + '</span><span class="bd-due">' + due + '</span></div>' +
+        '<div class="bd-bar"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="bd-meta"><span>' + (t.owner === 'me' ? '👤 ' : '🤝 ') + who + '</span><span>' + pct + '%' +
+        (!t.done && !t.missed && t.owner !== 'me' ? ' → 예상 ' + forecastPct(t) + '%' + (forecastPct(t) < 90 ? ' ⚠' : '') : '') + '</span></div></div>';
+    }).join('');
+  }
+
+  (function bindBoard() {
+    const b = $('board');
+    const h = $('board-head');
+    if (!b || !h) return;
+    if (window.innerHeight <= 470) b.classList.add('folded');   // 모바일 가로는 접어서 시작
+    h.addEventListener('click', () => {
+      b.classList.toggle('folded');
+      h.setAttribute('aria-expanded', String(!b.classList.contains('folded')));
+    });
+  })();
+
+  /* ---------- 구역 행동 메뉴 ---------- */
+  function actionUsable(a) {
+    if (a.once && state.used[a.id]) return '오늘은 이미 했다';
+    if (a.when && !safeWhen(a.when, snapshot())) return null;   // 조건이 안 맞으면 숨김
+    if ((a.work || a.delegate) && !openTasks().length) return '남은 업무가 없다';
+    if (a.assist && !openTasks(a.assist).length) return CREW_NAME[a.assist] + '이 맡은 업무가 없다';
+    if (a.delegate && state.crew[a.delegate] != null && state.crew[a.delegate] < 20) return josa(CREW_NAME[a.delegate], '는', '은') + ' 지금 맡을 여력이 없다';
+    if (state.clock + (a.cost || 0) > HARD_END) return '시간이 없다';
+    return '';
+  }
+
+  function actionHint(a) {
+    const parts = ['⏱ ' + (a.cost || 0) + '분'];
+    const e = effOf(a.effects);
+    const names = { mental: '멘탈', team: '팀워크', trust: '신뢰' };
+    STAT_KEYS.forEach((k) => { if (e[k]) parts.push(names[k] + ' ' + (e[k] > 0 ? '+' : '') + e[k]); });
+    if (a.progress && !a.delegate) parts.push('진척 +' + a.progress + '%');
+    if (a.delegate) parts.push('업무 위임');
+    if (a.assist) parts.push(CREW_NAME[a.assist] + ' 업무 거들기');
+    if (!a.once && state.usedCount[a.id]) parts.push('두 번째부터 효과 절반');
+    if (a.coach) parts.push(CREW_NAME[a.coach] + ' 속도 ↑');
+    return parts.join(' · ');
+  }
+
+  function zoneBlurb(zoneId) {
+    const st = beatStatus(zoneId);
+    const crewHere = CREW.filter((m) => m.zone === zoneId);
+    const bits = [];
+    if (st === 'open') bits.push('❗ 지금 여기서 처리할 일이 있다.');
+    if (st === 'upcoming') { const w = beatWin(zoneId); bits.push('⏰ ' + fmtClock(w.at != null ? w.at : w.from) + '부터 일정이 있다.'); }
+    crewHere.forEach((m) => {
+      const mine = openTasks(m.id).map((t) => t.title);
+      bits.push(m.name + ' — 컨디션 ' + crewWord(state.crew[m.id]) + (mine.length ? ' · 맡은 일: ' + mine.join(', ') : ''));
+    });
+    if (zoneId === 'elevator') bits.push(state.clock >= LEAVE_OK ? '퇴근할 수 있는 시간이다.' : '외근을 나가거나, 잠깐 숨을 돌릴 수 있다.');
+    if (!bits.length) bits.push('무엇을 할까?');
+    return bits.join('\n');
+  }
+
+  function menuButton(label, hint, opts, onClick) {
+    const btn = document.createElement('button');
+    const disabled = !!(opts && opts.disabled);
+    btn.className = 'choice' + (opts && opts.cls ? ' ' + opts.cls : '') + (disabled ? ' locked' : '');
+    btn.disabled = disabled;
+    const n = ui.dlgChoices.querySelectorAll('.choice').length + 1;
+    btn.innerHTML = '<span class="label"><span class="key">' + n + '</span><span>' + label + '</span></span>' +
+      '<span class="hint">' + hint + '</span>';
+    btn.onclick = () => { if (!disabled) onClick(); };
+    ui.dlgChoices.appendChild(btn);
+    return btn;
+  }
+
+  function beatLabel(zoneId) {
+    const ev = eventOf(zoneId);
+    if (zoneId === 'meeting') return '❗ 부대표 보고 들어가기';
+    if (ev && ev.npc && CREW_NAME[ev.npc]) return '❗ ' + josa(CREW_NAME[ev.npc], '와', '과') + ' 이야기';
+    if (ev && ev.npc === 'vp') return '❗ 부대표와 이야기';
+    return zoneId === 'myDesk' ? '❗ 아침 메시지 확인' : '❗ 오늘의 일 처리';
+  }
+
+  function openZoneMenu(zoneId) {
+    state.phase = 'dialogue';
+    dlg.zoneId = zoneId;
+    dlg.stage = 'menu';
+    dlg.mode = null;
+    dlg.choice = null;
+    dlg.pendingCost = 0;
+    setPadsVisible(false);
+    ui.hint.classList.add('hidden');
+    ui.dialogue.classList.remove('hidden');
+    ui.dlgSpeaker.textContent = fmtClock(state.clock) + ' · ' + zoneName(zoneId);
+    updateDialogueTag();
+    ui.dlgText.textContent = zoneBlurb(zoneId);
+    ui.dlgChoices.innerHTML = '';
+    ui.dlgChoices.classList.add('menu');
+    ui.dlgActions.innerHTML = '';
+
+    const st = beatStatus(zoneId);
+    if (st === 'open') {
+      menuButton(beatLabel(zoneId), '약 ' + BEAT_COST + '분 · 오늘의 이야기', { cls: 'beat' }, () => {
+        dlg.mode = 'beat';
+        ui.dlgChoices.classList.remove('menu');
+        openDialogue(zoneId);
+        dlg.mode = 'beat';
+      });
+    } else if (st === 'upcoming') {
+      const w = beatWin(zoneId);
+      menuButton('⏰ ' + fmtClock(w.at != null ? w.at : w.from) + '부터 — ' + beatLabel(zoneId).replace('❗ ', ''), '아직 시간이 안 됐다', { disabled: true }, () => {});
+    }
+
+    zoneActions(zoneId).forEach((a) => {
+      const why = actionUsable(a);
+      if (why === null) return;
+      menuButton(a.label, why ? why : actionHint(a) + (a.desc ? ' — ' + a.desc : ''), { disabled: !!why, cls: a.photo ? 'photo' : '' }, () => runAction(zoneId, a));
+    });
+
+    if (zoneId === 'elevator') {
+      const def = openDef();
+      (def.outside || []).forEach((id) => {
+        const d = OPEN.OUTSIDE && OPEN.OUTSIDE[id];
+        const ev = d && d.byDay && d.byDay[state.dayIndex];
+        if (!ev || state.isCustom) return;
+        const done = state.used['out:' + id];
+        const travel = d.travel || 40;
+        const late = state.clock + travel * 2 + 60 > HARD_END;
+        menuButton('🚶 외근 — ' + d.name, done ? '오늘은 이미 다녀왔다' : late ? '지금 나가면 너무 늦는다' : '이동 왕복 ' + (travel * 2) + '분 + 현장 일', { disabled: !!done || late }, () => startOutside(id));
+      });
+      menuButton('🏠 퇴근한다', state.clock >= LEAVE_OK ? '오늘을 마무리한다' : '퇴근은 ' + fmtClock(LEAVE_OK) + '부터', { disabled: state.clock < LEAVE_OK }, () => openLeave(false));
+    }
+
+    const back = document.createElement('button');
+    back.className = 'btn ghost';
+    back.textContent = '그냥 지나가기';
+    back.onclick = () => { ui.dlgChoices.classList.remove('menu'); closeDialogue(); };
+    ui.dlgActions.appendChild(back);
+  }
+
+  function pickTask(title, list, onPick, takeWarn) {
+    dlg.stage = 'pick';
+    ui.dlgText.textContent = title;
+    ui.dlgChoices.innerHTML = '';
+    list.forEach((t) => {
+      const who = t.owner === 'me' ? '내가 하는 중' : josa(CREW_NAME[t.owner], '가', '이') + ' 하는 중 · 예상 ' + forecastPct(t) + '%';
+      const warn = takeWarn && t.owner !== 'me' ? ' · ⚠ 내 일로 가져옴' : '';
+      const note = t.def.note ? '<br>💬 ' + t.def.note : '';
+      menuButton(t.title, who + ' · ' + Math.round(t.progress / t.work * 100) + '% · ' + (t.deadline >= WORK_END ? '오늘 중' : fmtClock(t.deadline) + ' 마감') + warn + note, {}, () => onPick(t));
+    });
+    ui.dlgActions.innerHTML = '';
+    const back = document.createElement('button');
+    back.className = 'btn ghost';
+    back.textContent = '돌아가기';
+    back.onclick = () => openZoneMenu(dlg.zoneId);
+    ui.dlgActions.appendChild(back);
+  }
+
+  function runAction(zoneId, a, task) {
+    const needsTask = (a.work === 'pick' || a.delegate || a.assist) && !task;
+    if (needsTask) {
+      const list = a.assist ? openTasks(a.assist) : a.delegate ? openTasks().filter((t) => t.owner !== a.delegate) : openTasks();
+      if (!list.length) { toast(a.delegate ? CREW_NAME[a.delegate] + '에게 넘길 업무가 없다' : '남은 업무가 없다'); return; }
+      const q = a.assist ? CREW_NAME[a.assist] + '의 어떤 업무를 거들까?' : a.delegate ? '어떤 업무를 ' + CREW_NAME[a.delegate] + '에게 맡길까?' : '어떤 업무를 할까?';
+      pickTask(q, list, (t) => runAction(zoneId, a, t), !a.delegate && !a.assist);
       return;
     }
-    if (n.index < state.step) {
-      toast(n.zone.name + ' — 이미 지나온 시간이에요');
+    dlg.cat = (a.delegate || a.coach || a.assist || a.crew) ? 'team' : a.progress ? 'work' : (effOf(a.effects).mental > 0 ? 'rest' : 'admin');
+    if (a.photo) {
+      ui.dlgChoices.classList.remove('menu');
+      dlg.mode = 'action';
+      dlg.pendingCost = a.cost || 15;
+      dlg.cat = 'rest';
+      state.used[a.id] = true;
+      state.counters.coffee++;
+      openPhoto({ label: a.label, effects: effOf(a.effects), buff: a.buff || 'caffeine', photo: true, flag: a.flag,
+        resultTitle: '☕ 카페인 방어막 전개', result: a.result || '컵을 찍어 올렸다. 오후를 버틸 힘이 생겼다.' });
       return;
     }
-    openDialogue(n.zone.id);
+    /* 같은 행동을 하루에 두 번째부터 하면 효과가 절반 (반복 정답 방지) */
+    const repeat = state.usedCount[a.id] || 0;
+    state.usedCount[a.id] = repeat + 1;
+    const eff = Object.assign({}, effOf(a.effects));
+    if (repeat > 0 && !a.once) STAT_KEYS.forEach((k) => { if (eff[k]) eff[k] = Math.trunc(eff[k] / 2); });
+    const diffs = applyStats(eff);
+    crewApply(a.crew);
+    if (a.once) state.used[a.id] = true;
+    if (/coffee|커피/i.test(a.id + a.label)) state.counters.coffee++;
+    if (a.buff === 'caffeine') { state.caffeine = true; ui.buff.classList.remove('hidden'); updateDialogueTag(); SND.coffee(); }
+    if (a.coach) state.coached[a.coach] = true;
+    let extra = '';
+    const t = task || (a.work && a.work !== 'pick' ? state.tasks.find((x) => x.id === a.work) : null);
+    if (a.assist && t) {
+      addProgress(t, a.progress || 15);   // 담당은 그대로 두고 진척만 보탠다
+      extra = '🤝 ' + t.title + ' +' + (a.progress || 15) + '% (' + Math.round(t.progress / t.work * 100) + '%) · 담당 ' + CREW_NAME[t.owner];
+    } else if (a.delegate && t) {
+      t.owner = a.delegate;
+      state.counters.delegated++;
+      extra = '🤝 ' + t.title + ' → ' + CREW_NAME[a.delegate];
+    } else if (t && a.progress) {
+      if (t.owner !== 'me' && a.work === 'pick') t.owner = 'me';   // 내가 붙잡으면 내 일이 된다
+      addProgress(t, a.progress);
+      extra = '📋 ' + t.title + ' +' + a.progress + '% (' + Math.round(t.progress / t.work * 100) + '%)';
+    }
+    setFlag(a.flag || null, diffs);
+    state.dayLog.push({ day: state.dayIndex + 1, dayBadge: state.day.badge, zone: zoneName(zoneId), label: a.label + (t ? ' · ' + t.title : '') });
+    showActionResult(zoneId, a.label, a.result || a.desc || '', diffs, extra, a.cost || 0);
+  }
+
+  function showActionResult(zoneId, title, text, diffs, extra, cost) {
+    dlg.mode = 'action';
+    dlg.pendingCost = cost;
+    dlg.stage = 'result';
+    ui.dlgChoices.classList.remove('menu');
+    ui.dlgSpeaker.textContent = fmtClock(state.clock) + ' → ' + fmtClock(Math.min(HARD_END, state.clock + cost)) + ' · ' + zoneName(zoneId);
+    ui.dlgText.innerHTML = '<span class="em">' + title + '</span>\n' + (text || '') + (extra ? '\n' + extra : '');
+    ui.dlgChoices.innerHTML = '';
+    const chips = document.createElement('div');
+    chips.className = 'deltas';
+    const names = { mental: '멘탈', team: '팀워크', trust: '신뢰' };
+    for (const k of STAT_KEYS) {
+      const d = diffs && diffs[k];
+      if (!d) continue;
+      const s = document.createElement('span');
+      s.className = 'delta ' + (d > 0 ? 'up' : 'down');
+      s.textContent = names[k] + ' ' + (d > 0 ? '+' : '') + d;
+      chips.appendChild(s);
+    }
+    if (chips.children.length) ui.dlgChoices.appendChild(chips);
+    ui.dlgActions.innerHTML = '';
+    const b = document.createElement('button');
+    b.className = 'btn primary';
+    b.textContent = '계속 ▸';
+    b.onclick = advanceDialogue;
+    ui.dlgActions.appendChild(b);
+    refreshHud();
+    saveGame();
+  }
+
+  /* ---------- 외근 ---------- */
+  function startOutside(destId) {
+    const d = OPEN.OUTSIDE && OPEN.OUTSIDE[destId];
+    if (!d) return;
+    ui.dlgChoices.classList.remove('menu');
+    closeDialogue();
+    state.used['out:' + destId] = true;
+    state.outside = destId;
+    state.phase = 'outside';
+    setPadsVisible(false);
+    toast('🚶 외근 — ' + d.name + ' (이동 ' + (d.travel || 40) + '분)', 2200);
+    advanceClock(d.travel || 40, 'outside');
+    if (state.early) { showEnding(true); return; }
+    setTimeout(() => {
+      if (state.phase !== 'outside') return;
+      openDialogue('out:' + destId);
+      dlg.mode = 'outside';
+    }, 700);
+  }
+
+  function finishOutside(destId) {
+    const d = (OPEN.OUTSIDE && OPEN.OUTSIDE[destId]) || {};
+    const stay = dlg.pendingCost || 60;
+    state.counters.outside++;
+    setFlag('visited' + destId.charAt(0).toUpperCase() + destId.slice(1) + 'D' + (state.dayIndex + 1), null);
+    advanceClock(stay + (d.travel || 40), 'outside');
+    state.outside = null;
+    placePlayerAt(ELEVATOR_INDEX);
+    player.dir = -1;
+    state.phase = 'explore';
+    setPadsVisible(true);
+    toast('🏢 복귀 — ' + fmtClock(state.clock), 2000);
+  }
+
+  /* ---------- 퇴근 / 야근 ---------- */
+  function openLeave(auto) {
+    state.phase = 'dialogue';
+    dlg.zoneId = 'elevator';
+    dlg.stage = 'leave';
+    dlg.mode = 'leave';
+    setPadsVisible(false);
+    ui.hint.classList.add('hidden');
+    ui.dialogue.classList.remove('hidden');
+    ui.dlgChoices.classList.remove('menu');
+    ui.dlgSpeaker.textContent = fmtClock(state.clock) + ' · ' + (state.clock >= WORK_END ? '퇴근 시간' : '퇴근 준비');
+    const left = openTasks();
+    const lines = [];
+    if (auto) lines.push('18:00. 사무실 불이 하나둘 꺼진다.');
+    lines.push(left.length ? '남은 업무: ' + left.map((t) => t.title + ' ' + Math.round(t.progress / t.work * 100) + '%').join(', ') + '\n퇴근하면 남은 업무는 실패로 처리된다.' : '오늘 업무는 모두 정리됐다.');
+    if (state.counters.overtimeMin) lines.push('이번 주 야근 누적 ' + Math.round(state.counters.overtimeMin / 60) + '시간.');
+    ui.dlgText.textContent = lines.join('\n');
+    ui.dlgChoices.innerHTML = '';
+    ui.dlgActions.innerHTML = '';
+    menuButton('🏠 퇴근한다', '오늘을 마무리하고 결산으로', { cls: 'beat' }, leaveNow);
+    const canOT = left.length && state.clock + 60 <= HARD_END && state.clock >= WORK_END - 30;
+    if (left.length) {
+      menuButton('🌙 1시간 야근', canOT ? '업무 하나 +' + OVERTIME_PROGRESS + '% · 멘탈 -5 · 밤사이 회복 -3' : '야근은 17:30부터, 21:00까지', { disabled: !canOT }, () => {
+        pickTask('야근으로 무엇을 할까?', left, (t) => {
+          if (t.owner !== 'me') t.owner = 'me';
+          addProgress(t, OVERTIME_PROGRESS);
+          state.counters.overtimeMin += 60;
+          state.otToday += 60;
+          setFlag('overtimeD' + (state.dayIndex + 1), null);
+          const diffs = applyStats({ mental: -5 });
+          advanceClock(60, 'work');
+          if (state.early) { showEnding(true); return; }
+          toast('🌙 ' + fmtClock(state.clock) + ' — ' + t.title + ' ' + Math.round(t.progress / t.work * 100) + '%', 2200);
+          if (state.clock >= HARD_END) { leaveNow(); return; }
+          openLeave(false);
+          void diffs;
+        });
+      });
+    }
+    if (!auto && state.clock < WORK_END) {
+      const back = document.createElement('button');
+      back.className = 'btn ghost';
+      back.textContent = '조금 더 있다 가기';
+      back.onclick = () => { closeDialogue(); };
+      ui.dlgActions.appendChild(back);
+    }
+    renderBoard();
+  }
+
+  function leaveNow() {
+    state.leaving = true;
+    /* 일찍 퇴근해도 팀원은 18:00까지 일한다 → 그 다음 90% 규칙 */
+    if (state.clock < WORK_END) {
+      const gap = WORK_END - state.clock;
+      openTasks().forEach((t) => { if (t.owner !== 'me') addProgress(t, taskRate(t) * gap); });
+    }
+    openTasks().forEach((t) => {
+      if (t.progress >= t.work * 0.9) { t.progress = t.work; completeTask(t, true); }
+      else missTask(t, '퇴근 전까지 끝내지 못했다');
+    });
+    Object.keys(state.beats).forEach((z) => { if (state.beats[z] === 'pending') missBeat(z); });
+    if (state.early) { showEnding(true); return; }
+    placePlayerAt(ELEVATOR_INDEX);
+    openDialogue('elevator');
+    dlg.mode = 'leave';
   }
 
   /* ==========================================================================
@@ -772,19 +1394,28 @@
     zoneId: null,
     lines: [],
     idx: 0,
-    stage: 'lines',      // lines | choices | result | final
+    stage: 'lines',      // lines | choices | result | final | menu | pick | leave
     choice: null,
-    photoChoice: null
+    photoChoice: null,
+    mode: null,          // v8: beat(스토리 사건) | action(구역 행동) | outside(외근) | leave(퇴근)
+    pendingCost: 0       // v8: 상호작용이 끝날 때 흐를 시간(분)
   };
 
   function snapshot() {
+    const tasks = {};
+    (state.tasks || []).forEach((t) => { tasks[t.id] = { progress: Math.round(t.progress / t.work * 100), owner: t.owner, done: t.done, missed: t.missed }; });
     return {
       flags: state.flags,
       mental: state.stats.mental,
       team: state.stats.team,
       trust: state.stats.trust,
       caffeine: state.caffeine,
-      day: state.day.id
+      day: state.day.id,
+      dayIndex: state.dayIndex,
+      clock: state.clock,
+      crew: Object.assign({}, state.crew),
+      counters: Object.assign({}, state.counters),
+      tasks: tasks
     };
   }
 
@@ -793,7 +1424,14 @@
       const e = state.day.elevator;
       return { speaker: e.speaker, lines: e.lines, choices: null, npc: null };
     }
-    const ev = state.day.zones[zoneId];
+    let ev;
+    if (zoneId && zoneId.indexOf('out:') === 0) {
+      const d = window.OFFICE_OPEN && window.OFFICE_OPEN.OUTSIDE && window.OFFICE_OPEN.OUTSIDE[zoneId.slice(4)];
+      ev = d && d.byDay ? d.byDay[state.dayIndex] : null;
+      if (!ev) return { speaker: '외근', lines: ['현장은 조용했다.'], choices: [], npc: null };
+    } else {
+      ev = state.day.zones[zoneId];
+    }
     if (ev && ev.variants) {
       for (let i = 0; i < ev.variants.length; i++) {
         const v = ev.variants[i];
@@ -817,7 +1455,9 @@
     setPadsVisible(false);
     ui.hint.classList.add('hidden');
     ui.dialogue.classList.remove('hidden');
-    ui.dlgSpeaker.textContent = ev.speaker;
+    ui.dlgChoices.classList.remove('menu');
+    /* v8: 시각이 고정이 아니므로 대본의 시각 대신 지금 시계를 앞에 붙인다 */
+    ui.dlgSpeaker.textContent = fmtClock(state.clock) + ' · ' + String(ev.speaker || zoneName(zoneId)).replace(/^\d{1,2}:\d{2}\s*·\s*/, '');
     updateDialogueTag();
     renderLine();
   }
@@ -848,25 +1488,30 @@
         renderLine();
       } else if (dlg.zoneId === 'elevator') {
         finishDay();
+      } else if (!eventOf(dlg.zoneId).choices || !eventOf(dlg.zoneId).choices.length) {
+        dlg.stage = 'result';
+        advanceDialogue();
       } else {
         dlg.stage = 'choices';
         renderChoices();
       }
     } else if (dlg.stage === 'result') {
       if (state.early) { showEnding(true); return; }
-      const mk = pendingMini();
+      const mk = dlg.mode === 'beat' ? pendingMini() : null;   // 미니액션은 스토리 사건 뒤에만
       if (mk) { openMini(mk); return; }
       const zoneId = dlg.zoneId;
       closeDialogue();
       advanceStep(zoneId);
     }
+    /* menu · pick · leave 단계에서는 Space가 아무 것도 고르지 않는다 (숫자키·클릭으로 고른다) */
   }
 
   function closeDialogue() {
     ui.dialogue.classList.add('hidden');
     ui.dlgChoices.innerHTML = '';
+    ui.dlgChoices.classList.remove('menu');
     ui.dlgActions.innerHTML = '';
-    state.phase = 'explore';
+    state.phase = state.outside ? 'outside' : 'explore';
     setPadsVisible(true);
     updateProximity();
   }
@@ -914,10 +1559,18 @@
       SND.coffee();
     }
     setFlag(ch.flag || null, diffs);
+    /* v8: 선택지에 붙은 시간·업무·팀원 효과 */
+    if (ch.cost) dlg.pendingCost = ch.cost;
+    if (ch.crew) crewApply(ch.crew);
+    let workNote = '';
+    if (ch.work && ch.progress) {
+      const t = state.tasks.find((x) => x.id === ch.work);
+      if (t && !t.done && !t.missed) { addProgress(t, ch.progress); workNote = '📋 ' + t.title + ' +' + ch.progress + '%'; }
+    }
     const entry = {
       day: state.dayIndex + 1,
       dayBadge: state.day.badge,
-      zone: ZONES[zoneIndex(dlg.zoneId)].name,
+      zone: zoneName(dlg.zoneId),
       label: ch.label.replace(/^📷\s*/, '')
     };
     state.log.push(entry);
@@ -925,7 +1578,7 @@
     dlg.stage = 'result';
     dlg.choice = ch;
 
-    ui.dlgText.innerHTML = '<span class="em">' + (ch.resultTitle || '선택 완료') + '</span>\n' + (ch.result || '');
+    ui.dlgText.innerHTML = '<span class="em">' + (ch.resultTitle || '선택 완료') + '</span>\n' + (ch.result || '') + (workNote ? '\n' + workNote : '');
     ui.dlgChoices.innerHTML = '';
 
     const chips = document.createElement('div');
@@ -966,20 +1619,29 @@
     return null;
   }
 
+  /* v8: '다음 구역 열기' 대신 '상호작용 끝 → 그만큼 시간이 흐른다' */
   function advanceStep(fromZoneId) {
-    state.step = Math.min(ELEVATOR_INDEX, state.step + 1);
-    const z = ZONES[state.step];
-    state.hourTarget = z.hour;
-    if (state.step === ELEVATOR_INDEX) {
-      toast('🌇 18:30 — 엘리베이터 앞에서 하루를 정리하자', 2600);
+    const mode = dlg.mode;
+    if (mode === 'outside' && fromZoneId && fromZoneId.indexOf('out:') === 0) {
+      finishOutside(fromZoneId.slice(4));
     } else {
-      toast('🕘 ' + z.timeLabel + ' — ' + (OPEN_MSG[z.id] || z.name + '이 열렸다'), 2400);
-      const ping = (C.PING[state.dayIndex] || {})[z.id];
-      if (ping) setTimeout(() => showPing(ping), 420);
+      let cost = dlg.pendingCost || 0;
+      if (mode === 'beat' && state.beats[fromZoneId] === 'pending') {
+        state.beats[fromZoneId] = 'done';
+        cost = cost || BEAT_COST;
+      }
+      advanceClock(cost, mode === 'beat' ? 'story' : (dlg.cat || 'admin'));
+      dlg.cat = null;
     }
+    dlg.mode = null;
+    dlg.pendingCost = 0;
     SND.tick();
+    renderBoard();
     updateProximity();
+    saveGame();
+    afterTick();
   }
+  void OPEN_MSG;
 
   /* ==========================================================================
    * 6-1. 돌발 카톡 / 메일 카드
@@ -1213,7 +1875,11 @@
     survivor: '어느 쪽도 극단이 아닌 사흘',
     'early-mental': '멘탈 0 — 번아웃 병가',
     'early-team': '팀워크 0 — 팀 해체',
-    'early-trust': '신뢰 0 — 신뢰 실추'
+    'early-trust': '신뢰 0 — 신뢰 실추',
+    overtimeSwamp: '사흘 동안 야근 2시간 이상',
+    perfectClose: '업무를 하나도 놓치지 않고 7개 이상 완료 (야근 2시간 미만)',
+    delegationMaster: '위임 5회 이상 · 팀워크 60↑',
+    fieldLead: '외근 3회 이상'
   };
 
   function readCollection() {
@@ -1245,8 +1911,16 @@
     return isNew;
   }
 
+  /* v8: 행동 기반 엔딩을 우선순위 중간에 끼운다 — [원팀·팀상실·슈퍼팀장] → 추가 엔딩 → [에이스·현실주의·성장·생존] */
+  function finalEndings(isCustom) {
+    const extra = (!isCustom && window.OFFICE_OPEN && window.OFFICE_OPEN.ENDINGS_EXTRA) || [];
+    if (!extra.length) return ENDINGS;
+    const HEAD = ['oneTeam', 'teamLoss', 'soloHero'];
+    return ENDINGS.filter((e) => HEAD.includes(e.id)).concat(extra, ENDINGS.filter((e) => !HEAD.includes(e.id)));
+  }
+
   function allEndingEntries() {
-    const out = ENDINGS.map((e) => ({ id: e.id, emoji: e.emoji, title: e.title, color: e.color, kind: 'final' }));
+    const out = finalEndings(false).map((e) => ({ id: e.id, emoji: e.emoji, title: e.title, color: e.color, kind: 'final' }));
     ['mental', 'team', 'trust'].forEach((k) => {
       const e = EARLY[k];
       if (e) out.push({ id: 'early-' + k, emoji: e.emoji, title: e.title, color: e.color, kind: 'early' });
@@ -1333,7 +2007,7 @@
 2. 썰의 핵심 인물·사건(팀원·임원·마감·수정·행사·발주 등)이 5개 구역에 자연스럽게 이어져야 한다.
 3. 각 구역 choices는 정확히 3개. 서로 트레이드오프가 있어야 한다(한 스탯만 오르지 않게).
 4. meeting의 3번째 선택지는 req: "caffeine" 히든 선택지로 둔다(카페인 방어막 보유 시에만 열림).
-5. pantry의 2번째 선택지는 photo: true, buff: "caffeine", effects {mental:20, team:2, trust:0} 로 고정한다.
+5. pantry의 2번째 선택지는 photo: true, buff: "caffeine" 으로 둔다(effects는 게임이 고정값으로 덮어쓴다).
 6. effects는 mental/team/trust 세 키, -20 ~ +20 정수. label은 20자 이내.
 7. resultTitle은 14자 이내, result는 현실적이고 유쾌한 한국어 2줄(\\n) 이내.
 8. 회사명·실명·실제 지점명은 쓰지 말고 완전히 일반화한다. 폭력·비하 없이.
@@ -1882,8 +2556,9 @@
     state.phase = 'photo';
     ui.photoStatus.textContent = '';
     ui.photoPreview.innerHTML = '☕';
+    /* v7: 보상 문구를 실제 적용될 증감(상한 곡선 반영)에서 만든다 — 문구와 효과가 어긋나지 않게 */
     $('photo-desc').innerHTML = '지금 손에 든 컵이나 음료를 찍어 올리면 <b>카페인 방어막</b>이 전개됩니다.\n' +
-      '멘탈 +25, 그리고 오후 회의실에서 히든 선택지가 열립니다.';
+      '<b>' + hintFor(ch) + '</b>, 그리고 오후 회의실에서 히든 선택지가 열립니다.';
     $('btn-photo-mock').classList.add('hidden');
     $('btn-photo-shot').disabled = false;
     refreshKeyUI();
@@ -1898,6 +2573,14 @@
     if (state.phase === 'photo') {
       state.phase = 'dialogue';
       if (cancelled || !dlg.choice) {
+        if (dlg.mode === 'action') {
+          /* v8: 구역 행동(사진 인증)을 취소하면 구역 메뉴로 돌아간다 — 하루 한 번 기회는 돌려준다 */
+          const a = zoneActions(dlg.zoneId).find((x) => x.photo);
+          if (a) state.used[a.id] = false;
+          state.counters.coffee = Math.max(0, state.counters.coffee - 1);
+          openZoneMenu(dlg.zoneId);
+          return;
+        }
         dlg.stage = 'choices';
         renderChoices();
       }
@@ -2012,7 +2695,17 @@
         log: state.log,
         step: state.step,
         crew: state.crew,
-        miniDone: state.miniDone
+        miniDone: state.miniDone,
+        /* v8 열린 하루 — 키 이름·v:4는 그대로, 필드만 추가 (없으면 기본값) */
+        clock: state.clock,
+        px: Math.round(player.x),
+        tasks: state.tasks.map((t) => ({ id: t.id, progress: t.progress, owner: t.owner, done: t.done, missed: t.missed })),
+        beats: state.beats,
+        used: state.used,
+        coached: state.coached,
+        fired: state.fired,
+        counters: state.counters,
+        leavePrompted: state.leavePrompted
       }));
     } catch (e) { /* 저장이 막힌 브라우저는 그냥 진행 */ }
   }
@@ -2099,11 +2792,15 @@
       // 밤 사이 팀원도 조금씩 회복한다
       for (const m of CREW) state.crew[m.id] = clamp(state.crew[m.id] + 4, 0, 100);
     }
+    initOpenDay();
     placePlayerAt(0);
     closeAllModals();
     refreshHud();
     updateProximity();
     toast('📖 ' + state.day.badge + ' · ' + state.day.weekday + '요일 — ' + state.day.title, 3200);
+    const intro = openDef().intro;
+    if (intro) setTimeout(() => toast('🗓️ ' + intro, 3600), 3300);
+    else setTimeout(() => toast('🗓️ 순서는 자유 — 시간이 자원이다. 업무 보드를 보고 움직이자', 3600), 3300);
   }
 
   function startNewGame(customDay) {
@@ -2113,6 +2810,7 @@
     state.crew = Object.assign({}, C.CREW_START);
     state.miniDone = {};
     state.lastMini = null;
+    state.counters = { outside: 0, delegated: 0, overtimeMin: 0, tasksDone: 0, tasksMissed: 0, beatsMissed: 0, coffee: 0 };
     clearSave();
     if (customDay) {
       state.day = customDay;
@@ -2127,6 +2825,7 @@
       state.dayStart = { mental: state.stats.mental, team: state.stats.team, trust: state.stats.trust };
       state.endingId = null;
       state.early = null;
+      initOpenDay();
       placePlayerAt(0);
       closeAllModals();
       refreshHud();
@@ -2151,12 +2850,32 @@
     state.step = clamp(s.step | 0, 0, ELEVATOR_INDEX);
     state.dayLog = state.log.filter((e) => e.day === s.dayIndex + 1);
     state.dayStart = { mental: state.stats.mental, team: state.stats.team, trust: state.stats.trust };
-    placePlayerAt(state.step);
-    state.hourTarget = ZONES[state.step].hour;
-    state.displayHour = state.hourTarget;
+    if (s.counters) state.counters = Object.assign(state.counters, s.counters);
+    if (typeof s.clock === 'number') {
+      /* v8 저장: 시계·업무·사건 상태 복원 */
+      state.clock = clamp(s.clock, DAY_START, HARD_END);
+      (s.tasks || []).forEach((st) => {
+        const t = state.tasks.find((x) => x.id === st.id);
+        if (t) Object.assign(t, { progress: st.progress || 0, owner: st.owner || t.owner, done: !!st.done, missed: !!st.missed });
+      });
+      if (s.beats) Object.keys(s.beats).forEach((z) => { if (state.beats[z]) state.beats[z] = s.beats[z]; });
+      state.used = s.used || {};
+      state.coached = s.coached || {};
+      state.fired = s.fired || {};
+      state.leavePrompted = !!s.leavePrompted;
+      placePlayerAt(0);
+      if (typeof s.px === 'number') player.x = clamp(s.px, 70, WORLD_WIDTH - 70);
+    } else {
+      /* v7 이전 저장(순서식): 지나온 구역의 사건은 끝난 것으로, 시계는 그 구역 시각으로 */
+      ZONES.forEach((z, i) => { if (i < state.step && state.beats[z.id]) state.beats[z.id] = 'done'; });
+      state.clock = Math.max(DAY_START, Math.round(ZONES[state.step].hour * 60));
+      placePlayerAt(state.step);
+    }
+    state.hourTarget = state.displayHour = state.clock / 60;
+    renderBoard();
     refreshHud();
     updateProximity();
-    toast('💾 이어서 — ' + state.day.badge + ' ' + ZONES[state.step].timeLabel, 2800);
+    toast('💾 이어서 — ' + state.day.badge + ' ' + fmtClock(state.clock), 2800);
   }
 
   function refreshIntro() {
@@ -2167,11 +2886,12 @@
     const hint = $('intro-hint');
     if (s) {
       startBtn.textContent = '이어서 하기 · ' + (s.dayIndex + 1) + '일차';
-      if (hint) hint.textContent = '저장된 진행이 있습니다 — ' + (s.dayIndex + 1) + '일차 ' + ZONES[clamp(s.step | 0, 0, ELEVATOR_INDEX)].timeLabel;
+      if (hint) hint.textContent = '저장된 진행이 있습니다 — ' + (s.dayIndex + 1) + '일차 ' +
+        (typeof s.clock === 'number' ? fmtClock(s.clock) : ZONES[clamp(s.step | 0, 0, ELEVATOR_INDEX)].timeLabel);
       if (newBtn) newBtn.classList.remove('hidden');
     } else {
       startBtn.textContent = '출근하기 · 1일차 09:00';
-      if (hint) hint.textContent = '사흘 연속 스토리 — 진행은 자동으로 저장됩니다';
+      if (hint) hint.textContent = '사흘 연속 스토리 · 순서는 자유, 시간이 자원 — 진행은 자동 저장';
       if (newBtn) newBtn.classList.add('hidden');
     }
   }
@@ -2273,7 +2993,7 @@
       if (photo) {
         photo.photo = true;
         photo.buff = 'caffeine';
-        photo.effects = { mental: 20, team: 2, trust: 0 };
+        photo.effects = Object.assign({}, C.PHOTO_EFFECT); /* v7: 내장 1일차와 같은 보상(0.7배 적용값) */
         photo.hint = C.effHint(photo.effects);
         photo.resultTitle = photo.resultTitle && /사진|컵|카페인/.test(photo.resultTitle) ? photo.resultTitle : '☕ 카페인 방어막 전개';
         photo.result = '지금 손에 든 컵을 찍어 올렸다.\n화면에 [카페인 방어막]이 전개됐다.';
@@ -2344,13 +3064,14 @@
   /* ---------------- 하루 결산 (1·2일차 끝) ---------------- */
   function overnightPreview() {
     const s = state.stats;
-    const d = { mental: 6, team: 0, trust: 0 };
+    const d = { mental: 9, team: 0, trust: 0 };
     // v4: 팀이 뜨거울수록 밤 사이 열기가 식는다 → 사흘 내내 오르내림
     if (s.team > 70) d.team = -4;
     else if (s.team >= 58) d.team = -2;
     else if (s.team <= 40) d.team = 1;
     if (s.trust >= 70) d.trust = 2;
-    if (s.mental <= 25) d.mental = 2;   // 밤을 새운 몸은 덜 회복된다
+    if (s.mental <= 25) d.mental = 3;   // 밤을 새운 몸은 덜 회복된다
+    if (state.otToday) d.mental -= Math.round(state.otToday / 60) * 3;   // v8: 야근한 만큼 덜 회복
     return d;
   }
 
@@ -2363,6 +3084,27 @@
     return parts.length
       ? '🌙 밤사이 — ' + parts.join(' · ') + '  (잠은 회복, 팀의 열기는 조금씩 식는다 — 아침에 다시 챙겨야 유지된다)'
       : '🌙 밤사이 — 변동 없음';
+  }
+
+  const RECEIPT_ROWS = [
+    ['work', '직접 처리'], ['team', '팀에게 쓴 시간'], ['story', '사건·대화'], ['outside', '외근'],
+    ['admin', '보고·연락'], ['rest', '휴식'], ['walk', '걷기'], ['idle', '그 밖에']
+  ];
+  function receiptHtml() {
+    const L = state.minLog || {};
+    const total = RECEIPT_ROWS.reduce((a, r) => a + (L[r[0]] || 0), 0) || 1;
+    const rows = RECEIPT_ROWS.filter((r) => L[r[0]]).map((r) =>
+      '<div class="rc-row"><span>' + r[1] + '</span><span class="rc-dots"></span><span>' + L[r[0]] + '분 · ' + Math.round(L[r[0]] / total * 100) + '%</span></div>'
+    ).join('');
+    const share = (k) => (L[k] || 0) / total;
+    let note;
+    if (share('team') < 0.12) note = '팀에게 쓴 시간이 12%도 안 된다. 내일은 한 명에게 한 번 더 가 보자.';
+    else if (share('work') > 0.45) note = '하루의 절반 가까이를 직접 처리에 썼다. 그중 맡길 수 있던 일은 없었을까?';
+    else if (share('rest') < 0.04 && state.stats.mental < 45) note = '쉰 시간이 거의 없다. 멘탈도 바닥이다. 5분은 일이 아니라 장비다.';
+    else if (share('walk') > 0.2) note = '걷는 데 시간이 많이 샜다. 동선을 묶으면 한 시간이 생긴다.';
+    else note = '시간을 고르게 나눠 썼다. 이 배분을 기억해 두자.';
+    return '<div class="rc-head">🧾 오늘의 시간 영수증 · ' + fmtClock(DAY_START) + '–' + fmtClock(state.clock) + '</div>' + rows +
+      '<div class="rc-note">' + note + '</div>';
   }
 
   function dayComment() {
@@ -2397,6 +3139,15 @@
         '<span class="d ' + (diff >= 0 ? 'up' : 'down') + '">' + (diff > 0 ? '+' : '') + diff + '</span></div></div>';
     }).join('');
 
+    /* v8: 오늘의 시간 영수증 — 내 하루를 어디에 썼는지 돌아보는 장면 */
+    let rc = $('ds-receipt');
+    if (!rc) {
+      rc = document.createElement('div');
+      rc.id = 'ds-receipt';
+      rc.className = 'ds-receipt';
+      ui.dsNight.parentNode.insertBefore(rc, ui.dsNight);
+    }
+    rc.innerHTML = receiptHtml();
     ui.dsNight.textContent = overnightNote();
     ui.dsComment.textContent = '🧭 ' + dayComment();
     if (ui.dsCrew) ui.dsCrew.innerHTML = '<div class="et-head">👥 팀 컨디션</div>' + crewRowsHtml();
@@ -2436,7 +3187,8 @@
     if (isEarly && state.early) {
       e = Object.assign({ id: 'early-' + state.early }, EARLY[state.early]);
     } else {
-      e = ENDINGS.find((x) => x.condition(snapshot())) || ENDINGS[ENDINGS.length - 1];
+      const pool = finalEndings(state.isCustom);
+      e = pool.find((x) => safeWhen(x.condition, snapshot())) || ENDINGS[ENDINGS.length - 1];
     }
     state.endingId = e.id;
     const isNewEnding = recordEnding(e.id);
@@ -2452,8 +3204,10 @@
     ui.endTitle.textContent = e.title;
     ui.endTitle.style.color = e.color;
     const where = isEarly
-      ? (state.day.badge + ' ' + ZONES[clamp(state.step, 0, ELEVATOR_INDEX)].timeLabel + ' · 하루가 여기서 끊겼다')
-      : (state.isCustom ? '썰 하루의 끝 · 18:30' : '3일차 · 18:40' + (state.caffeine ? ' · ☕ 카페인 방어막 보유' : ''));
+      ? (state.day.badge + ' ' + fmtClock(state.clock) + ' · 하루가 여기서 끊겼다')
+      : (state.isCustom ? '썰 하루의 끝 · ' + fmtClock(state.clock) : '3일차 · ' + fmtClock(state.clock) + ' 퇴근' +
+        (state.counters.overtimeMin ? ' · 야근 ' + Math.round(state.counters.overtimeMin / 60) + '시간' : '') +
+        (state.counters.outside ? ' · 외근 ' + state.counters.outside + '회' : ''));
     ui.endSub.textContent = where;
     // 썰 모드는 하루짜리이므로 '사흘' 문구를 '하루'로 바꿔 보여준다
     const fit = (t) => state.isCustom ? String(t).replace(/사흘/g, '하루').replace(/3일차/g, '하루') : t;
@@ -2523,7 +3277,16 @@
       else if (right && !left) { vx = speed; player.dir = 1; }
       player.moving = vx !== 0;
       if (vx) {
-        player.x = clamp(player.x + vx * dt, 70, WORLD_WIDTH - 70);
+        const nx = clamp(player.x + vx * dt, 70, WORLD_WIDTH - 70);
+        /* v8: 걷는 것도 시간이다 — 60px마다 1분 */
+        state.walkAcc += Math.abs(nx - player.x);
+        if (state.walkAcc >= PX_PER_MIN) {
+          const mins = Math.floor(state.walkAcc / PX_PER_MIN);
+          state.walkAcc -= mins * PX_PER_MIN;
+          advanceClock(mins, 'walk');
+          afterTick();
+        }
+        player.x = nx;
         player.walk += dt * (speed > 260 ? 12.5 : 8.6);
         player.stepAcc = (player.stepAcc || 0) + Math.abs(vx) * dt;
         if (player.stepAcc > (speed > 260 ? 54 : 66)) {
@@ -3139,17 +3902,17 @@
 
     // 층 표시등
     fillRR(c, X(2480), 104, 62, 26, 3, '#1c2430');
-    c.fillStyle = state.step >= ELEVATOR_INDEX ? '#ffd166' : '#7ce0a0';
+    c.fillStyle = state.clock >= LEAVE_OK ? '#ffd166' : '#7ce0a0';
     c.font = '800 14px "Courier New", monospace';
     c.textAlign = 'center';
-    c.fillText(state.step >= ELEVATOR_INDEX ? '18 ▼' : '12 ▲', X(2511), 122);
+    c.fillText(state.clock >= LEAVE_OK ? '18 ▼' : '12 ▲', X(2511), 122);
     c.textAlign = 'left';
 
     // 버튼 패널
     fillRR(c, X(2378), 288, 28, 58, 3, '#b9c3ce');
     c.fillStyle = '#8e9baa';
     c.beginPath(); c.arc(X(2392), 302, 4, 0, Math.PI * 2); c.fill();
-    c.fillStyle = 'rgba(255, 209, 102, ' + (state.step >= ELEVATOR_INDEX ? 0.95 : 0.4) + ')';
+    c.fillStyle = 'rgba(255, 209, 102, ' + (state.clock >= LEAVE_OK ? 0.95 : 0.4) + ')';
     c.beginPath(); c.arc(X(2392), 328, 4, 0, Math.PI * 2); c.fill();
 
     // 안내 표지
@@ -3292,16 +4055,22 @@
   function drawNpc(c, sx, kind) {
     const st = NPC_STYLE[kind];
     if (!st) return;
-    drawPerson(c, sx, GROUND_Y, Object.assign({ dir: -1, walk: tNow * 0.7, scale: 1 }, st));
+    const mood = state.crew[kind] != null ? moodOf(state.crew[kind]) : 'ok';
+    personFn()(c, sx, GROUND_Y, Object.assign({ dir: -1, walk: tNow * 0.7, scale: 1, mood: mood, role: ROLE_OF[kind] }, st));
   }
 
   /* ---- 구역 표지 / 말풍선 ---- */
   function drawZonePlate(c, z, camX, index) {
     const cx = zoneCenter(z) - camX;
-    const done = index < state.step;
-    const current = index === state.step;
-    const locked = index > state.step;
-    const label = (locked ? '🔒 ' : done ? '✓ ' : '') + z.timeLabel + '  ' + z.name;
+    /* v8: 잠금 대신 '지금 상태' — ❗ 열린 사건 / ⏰ 예정 / ✓ 끝 / ✕ 놓침 */
+    const st = beatStatus(z.id);
+    const bw = beatWin(z.id);
+    const current = st === 'open' || (z.id === 'elevator' && state.clock >= LEAVE_OK);
+    const done = st === 'done';
+    const locked = st === 'missed';
+    const pre = st === 'open' ? '❗ ' : st === 'upcoming' && bw && bw.at != null ? '⏰' + fmtClock(bw.at) + ' ' : done ? '✓ ' : locked ? '✕ ' : '';
+    const label = pre + z.name + (z.id === 'elevator' ? (state.clock >= LEAVE_OK ? ' · 퇴근 가능' : ' · 외근') : '');
+    void index;
     c.font = '800 11px "Noto Sans KR", "Malgun Gothic", sans-serif';
     const tw = c.measureText(label).width;
     const w = tw + 22, h = 20;
@@ -3357,17 +4126,57 @@
 
   /* ---- 머리 위 상태 아이콘 ---- */
   function crewIcon(id, zi) {
-    if (state.step === zi) return '❗';
+    if (zi >= 0 && beatStatus(ZONES[zi].id) === 'open') return '❗';
     const v = state.crew[id];
     if (v < 40) return '💦';
+    if (openTasks(id).length) return '📝';
     if (v >= 72) return '☕';
     return '🔥';
   }
   function playerIcon() {
     if (state.stats.mental < 32) return '🔥';
     if (state.caffeine) return '☕';
-    const n = nearZone();
-    return n && n.index === state.step ? '💡' : '💼';
+    return nearZone() ? '💡' : '💼';
+  }
+  function moodOf(v) { return v >= 74 ? 'happy' : v >= 45 ? 'ok' : v >= 32 ? 'tired' : 'crisis'; }
+  const ROLE_OF = { lee: 'planner', kim: 'designer', park: 'field', vp: 'vp' };
+  function personFn() { return (window.OFFICE_ART && window.OFFICE_ART.drawPerson) || drawPerson; }
+
+  /* 외근 배경 — art-extra.js가 있으면 그것을, 없으면 간단한 거리 */
+  function drawOutside(c) {
+    const dest = (window.OFFICE_OPEN && window.OFFICE_OPEN.OUTSIDE && window.OFFICE_OPEN.OUTSIDE[state.outside]) || {};
+    const scene = dest.scene || 'store';
+    if (window.OFFICE_ART && window.OFFICE_ART.drawStreet) {
+      try { window.OFFICE_ART.drawStreet(c, view, scene, tNow, state.displayHour); } catch (e) { drawStreetFallback(c, scene); }
+    } else drawStreetFallback(c, scene);
+    const px = view.w * 0.36;
+    personFn()(c, px, GROUND_Y, {
+      dir: 1, walk: tNow * 0.7, moving: false, suit: '#3b6ef0', suitDark: '#2c57c4', pants: '#2c3a5c',
+      skin: '#f2c9a0', hair: '#232833', hairStyle: 'short', scale: 1.05, tie: '#e8b04b', bag: true, phase: 0.7,
+      mood: moodOf(state.stats.mental), role: 'lead'
+    });
+    const ev = eventOf('out:' + state.outside);
+    const npc = ev && ev.npc && NPC_STYLE[ev.npc] ? ev.npc : null;
+    const guest = npc ? NPC_STYLE[npc] : { suit: '#7a8f6a', suitDark: '#66795a', pants: '#3a3f48', skin: '#eec7a2', hair: '#3a332c', hairStyle: 'short' };
+    personFn()(c, view.w * 0.6, GROUND_Y, Object.assign({ dir: -1, walk: tNow * 0.6, moving: false, scale: 1.05,
+      mood: npc ? moodOf(state.crew[npc] || 60) : 'ok', role: npc ? ROLE_OF[npc] : 'field' }, guest));
+    c.font = '800 13px "Noto Sans KR", "Malgun Gothic", sans-serif';
+    const label = '🚶 외근 · ' + (dest.name || '현장') + ' · ' + fmtClock(state.clock);
+    const tw = c.measureText(label).width + 26;
+    fillRR(c, view.w / 2 - tw / 2, 498, tw, 22, 11, 'rgba(16, 22, 32, 0.78)');
+    c.fillStyle = '#ffe3a3';
+    c.textAlign = 'center';
+    c.fillText(label, view.w / 2, 513);
+    c.textAlign = 'left';
+  }
+  function drawStreetFallback(c, scene) {
+    const sky = c.createLinearGradient(0, 0, 0, 470);
+    sky.addColorStop(0, '#9ccfee'); sky.addColorStop(1, '#e8f3f7');
+    c.fillStyle = sky; c.fillRect(0, 0, view.w, 470);
+    c.fillStyle = scene === 'printer' ? '#9a8f84' : scene === 'venue' ? '#d9c7a8' : '#c9b49a';
+    c.fillRect(view.w * 0.12, 150, view.w * 0.76, 320);
+    c.fillStyle = '#6f7b89'; c.fillRect(0, 470, view.w, 70);
+    c.fillStyle = '#8a96a4'; c.fillRect(0, 470, view.w, 6);
   }
 
   function drawStatusIcon(c, sx, y, emoji, isPlayer) {
@@ -3454,6 +4263,12 @@
     const sh = FX.offset();
     ctx.setTransform(k, 0, 0, k, sh.x * k, sh.y * k);
 
+    if (state.outside) {          // v8: 외근 중에는 사무실 대신 현장
+      drawOutside(ctx);
+      drawFloaters(ctx, 0);
+      return;
+    }
+
     drawRoom(ctx, camX);
     for (let i = 0; i < WINDOWS.length; i++) drawWindow(ctx, WINDOWS[i], camX, i);
     drawWallClock(ctx, camX);
@@ -3477,22 +4292,28 @@
       ctx.restore();
     });
 
-    // 팀원 NPC (구역별로 한 명)
+    // 팀원 NPC — v8: 팀원은 늘 자기 자리에 있다. 부대표는 회의 전후로 회의실에
     ZONES.forEach((z) => {
       if (!visible(z) || NPC_AT[z.id] === undefined) return;
-      const ev = eventOf(z.id);
-      if (ev && ev.npc) drawNpc(ctx, NPC_AT[z.id] - camX, ev.npc);
+      const home = CREW.find((m) => m.zone === z.id);
+      let who = home ? home.id : null;
+      if (!who) {
+        const ev = eventOf(z.id);
+        const w = beatWin(z.id);
+        if (ev && ev.npc && (!w || (state.clock >= w.from - 30 && state.clock <= w.until + 30))) who = ev.npc;
+      }
+      if (who) drawNpc(ctx, NPC_AT[z.id] - camX, who);
     });
 
     // 구역 표지
     ZONES.forEach((z, i) => { if (visible(z)) drawZonePlate(ctx, z, camX, i); });
 
     // 플레이어
-    drawPerson(ctx, player.x - camX, GROUND_Y, {
+    personFn()(ctx, player.x - camX, GROUND_Y, {
       dir: player.dir, walk: player.walk, moving: player.moving,
       suit: '#3b6ef0', suitDark: '#2c57c4', pants: '#2c3a5c',
       skin: '#f2c9a0', hair: '#232833', hairStyle: 'short', scale: 1, tie: '#e8b04b', bag: true,
-      phase: 0.7
+      phase: 0.7, mood: moodOf(state.stats.mental), role: 'lead'
     });
 
     // 머리 위 상태 아이콘 (팀원·나)
@@ -3505,7 +4326,8 @@
     {
       const mi = zoneIndex('meeting');
       if (mi >= 0 && visible(ZONES[mi])) {
-        drawStatusIcon(ctx, 1862 - camX, GROUND_Y - 120, state.step >= mi ? '❗' : '📊');
+        const ms = beatStatus('meeting');
+        drawStatusIcon(ctx, 1862 - camX, GROUND_Y - 120, ms === 'open' ? '❗' : ms === 'upcoming' ? '📊' : ms === 'missed' ? '💢' : '✅');
       }
     }
     drawStatusIcon(ctx, player.x - camX, GROUND_Y - 118, playerIcon(), true);
@@ -3514,12 +4336,8 @@
     if (state.phase === 'explore') {
       const n = lastNear;
       if (n) {
-        const idx = nearZone() ? nearZone().index : -1;
-        if (idx === state.step) {
-          drawBubble(ctx, camX, n.zone, '␣ 행동 · ' + n.zone.name, true);
-        } else if (idx > state.step) {
-          drawBubble(ctx, camX, n.zone, '🔒 ' + n.zone.timeLabel + '에 열림', false);
-        }
+        const open = beatStatus(n.zone.id) === 'open';
+        drawBubble(ctx, camX, n.zone, (open ? '❗ ' : '␣ ') + '행동 · ' + n.zone.name, open);
       }
     }
 
@@ -3641,10 +4459,27 @@
       set: (v) => { SND.setMuted(v); syncSoundBtn(); }
     },
     fx: () => ({ floaters: FX.floaters.length, confetti: FX.confetti.length, shake: FX.shakeT }),
+    /* v8 열린 하루 — 자동 테스트용 */
+    clock: () => state.clock,
+    tasks: () => state.tasks.map((t) => ({ id: t.id, title: t.title, owner: t.owner, progress: Math.round(t.progress / t.work * 100), deadline: t.deadline, done: t.done, missed: t.missed })),
+    beats: () => { const o = {}; Object.keys(state.beats).forEach((z) => { o[z] = beatStatus(z); }); return o; },
+    counters: () => Object.assign({}, state.counters),
+    openMenu: (zoneId) => { const i = zoneIndex(zoneId); if (i < 0) return false; placePlayerAt(i); state.phase = 'explore'; openZoneMenu(zoneId); return true; },
+    doAction(zoneId, actionId, taskId) {
+      const a = zoneActions(zoneId).find((x) => x.id === actionId);
+      if (!a) return false;
+      if (state.phase !== 'dialogue') openZoneMenu(zoneId);
+      runAction(zoneId, a, taskId ? state.tasks.find((t) => t.id === taskId) : undefined);
+      return true;
+    },
+    skipTo(minute) { advanceClock(minute - state.clock, 'idle'); afterTick(); return state.clock; },
+    leave: () => { leaveNow(); },
     snapshot() {
       const n = nearZone();
       return {
         phase: state.phase,
+        clock: fmtClock(state.clock),
+        tasks: state.tasks.map((t) => t.id + ':' + Math.round(t.progress / t.work * 100) + (t.done ? '✓' : t.missed ? '✗' : '') + '@' + t.owner),
         dayIndex: state.dayIndex,
         dayBadge: state.day.badge,
         dayTitle: state.day.title,
