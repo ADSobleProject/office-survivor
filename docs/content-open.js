@@ -153,7 +153,7 @@ window.OFFICE_OPEN = (function () {
    * 1일차 — 월: 마감 폭탄 & 업무 배분
    * ========================================================================*/
   const D1 = {
-    intro: '월요일 09:00 — 업무 보드에 네 줄. 다 할 시간은 없다, 나눌 시간은 있다. (Space로 메뉴 · 메뉴 안에선 시간 정지 · 걷기 60px=1분)',
+    intro: '월요일 09:00 — 할 일 네 개. 다 할 시간은 없고, 나눌 시간은 있다. 걸어도 시간이 흐른다.',
     tasks: [
       { id: 'adRecruit', title: '시식회 모집 광고 세팅', deadline: 780, work: 100, owner: 'me', rate: 0.45,
         onDone: [1, 0, 3], onMiss: [-2, 0, -5], doneFlag: 'adRecruitDone', missFlag: 'adMissedD1',

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>모바일 하네스</title>
+<style>
+  body { margin: 0; background: #222; color: #ddd; font: 12px sans-serif; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px; align-items: flex-start; }
+  figure { margin: 0; }
+  iframe { border: 2px solid #555; border-radius: 14px; background: #000; display: block; }
+</style></head>
+<body>
+<!-- 저장소 루트를 서빙하고 열면(같은 출처) 각 iframe 안을 스크립트로 조작할 수 있다 -->
+<div class="row">
+  <figure><iframe id="land" src="../public/index.html?harness=land" width="844" height="390"></iframe><figcaption>가로 844×390</figcaption></figure>
+  <figure><iframe id="port" src="../public/index.html?harness=port" width="412" height="860"></iframe><figcaption>세로 412×860 (갤럭시)</figcaption></figure>
+  <figure><iframe id="small" src="../public/index.html?harness=small" width="667" height="375"></iframe><figcaption>작은 가로 667×375</figcaption></figure>
+</div>
+</body></html>

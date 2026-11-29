@@ -8,6 +8,9 @@
   <link rel="icon" href="./icons/icon-192.png" />
   <meta name="theme-color" content="#12161f" />
   <meta name="description" content="외식 프랜차이즈 마케팅 팀장의 사흘 — 선택으로 팀을 챙기는 횡스크롤 직장 어드벤처 · 내 Gemini API 키로 실제 AI가 만드는 썰 하루 · 사운드·미니액션·엔딩 도감" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #10141c;
@@ -560,6 +563,7 @@
       .stats { gap: 7px; }
     }
   </style>
+  <link rel="stylesheet" href="./v9-cute.css?v=95" />
 </head>
 <body>
   <canvas id="game"></canvas>
@@ -606,7 +610,11 @@
 
   <!-- v8: 업무 보드 -->
   <div id="board">
-    <button id="board-head" type="button" aria-expanded="true">📋 업무 <span id="board-count">0/0</span><span class="bd-fold">▾</span></button>
+    <div class="bd-headrow">
+      <button id="board-head" type="button" aria-expanded="true">📋 <span class="bd-title-txt">오늘 할 일</span> <span id="board-count">0/0</span><span class="bd-more">목록</span><span class="bd-fold">▾</span></button>
+      <button id="board-hide" type="button" aria-label="할 일 메모 숨기기">숨기기</button>
+    </div>
+    <div id="board-next"></div>
     <div id="board-list"></div>
   </div>
 
@@ -652,25 +660,24 @@
 
   <!-- 인트로 -->
   <div class="overlay" id="intro">
-    <div class="card">
-      <div class="logo">OFFICE SURVIVOR · V8</div>
-      <h2>이번엔 챙기는 쪽입니다.<br />팀장의 사흘을 넘겨 보세요.</h2>
-      <p>외식 프랜차이즈 본사 마케팅 팀장. 위에서는 숫자를 재촉하고, 아래에서는 팀원 셋이 기다립니다.
-        <b>순서는 자유, 시간이 자원</b> — 직접 할지, 맡길지, 회의를 끌지, 현장으로 나갈지 당신이 정합니다.</p>
-      <div class="how">
-        <div><b>◀ ▶</b> 이동 · <b>Shift</b> 달리기 · 모바일은 화면 아래 패드</div>
-        <div><b>Space / E</b> 아무 자리에서나 행동 메뉴 · 걷는 것도 시간(60px = 1분)</div>
-        <div><b>📋 업무 보드</b> 마감 전 완료 · <b>❗</b> 시간 창 안에 가야 열리는 사건 · <b>🛗</b> 외근·퇴근·야근</div>
-        <div><b>1일차 → 2일차 → 3일차</b> 선택·놓친 일이 다음 날로 돌아옵니다 · 🏆 엔딩 도감</div>
+    <div class="card intro-card">
+      <div class="in-tape"></div>
+      <div class="in-badge">OFFICE SURVIVOR</div>
+      <h2 class="in-title">팀장의 사흘</h2>
+      <p class="in-sub">할 일은 넷, 시간은 하나.<br />직접 할까, 팀에 맡길까?</p>
+      <div class="in-steps">
+        <div class="in-step"><span class="in-ico">🚶</span><b>걸어가서</b><span>자리로 이동</span></div>
+        <div class="in-step"><span class="in-ico">👆</span><b>행동</b><span>할 일 고르기</span></div>
+        <div class="in-step"><span class="in-ico">📋</span><b>마감 전</b><span>다 챙기기</span></div>
       </div>
-      <div class="modal-actions">
-        <button class="btn ghost" id="btn-intro-key" data-open-key="1">🔑 AI 키</button>
-        <button class="btn ghost" id="btn-intro-sound">🔊 효과음</button>
-        <button class="btn ghost" id="btn-intro-col">🏆 엔딩 도감 <span id="intro-col-count">(0/10)</span></button>
+      <button class="btn primary in-start" id="btn-start">출근하기 · 1일차 09:00</button>
+      <div class="in-tools">
         <button class="btn ghost hidden" id="btn-newgame">처음부터</button>
-        <button class="btn primary" id="btn-start">출근하기 · 1일차 09:00</button>
+        <button class="btn ghost" id="btn-intro-sound">🔊 효과음</button>
+        <button class="btn ghost" id="btn-intro-col">🏆 도감 <span id="intro-col-count">(0/10)</span></button>
+        <button class="btn ghost" id="btn-intro-key" data-open-key="1">🔑 AI 키</button>
       </div>
-      <div class="status" id="intro-hint">사흘 연속 스토리 — 진행은 자동으로 저장됩니다</div>
+      <div class="status" id="intro-hint">진행은 자동으로 저장돼요</div>
     </div>
   </div>
 
@@ -807,9 +814,9 @@
     }
   </script>
   <!-- v7~: 스크립트에 버전 쿼리 — 옛 서비스워커 캐시의 game.js가 섞여 나오는 일 원천 차단(배포마다 함께 올린다) -->
-  <script src="./content.js?v=8"></script>
-  <script src="./content-open.js?v=8"></script>
-  <script src="./art-extra.js?v=8"></script>
-  <script src="./game.js?v=8"></script>
+  <script src="./content.js?v=95"></script>
+  <script src="./content-open.js?v=95"></script>
+  <script src="./art-extra.js?v=95"></script>
+  <script src="./game.js?v=95"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 {
   "name": "office-survivor",
-  "version": "8.0.0",
+  "version": "9.0.0",
   "description": "오피스 서바이버 — 팀장 시점 횡스크롤 직장 어드벤처 (선택 로컬 Gemini 프록시 서버)",
   "main": "server.js",
   "scripts": {

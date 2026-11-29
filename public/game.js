@@ -291,6 +291,15 @@
     canvas.style.height = h + 'px';
     view.dpr = dpr;
     view.scale = h / DESIGN_H;          // 세로를 540 논리 단위로 고정
+    view.oy = 0;
+    /* v9: 세로 화면에서는 너무 확대되지 않게 가로 최소 폭을 지키고, 남는 위아래는 벽·바닥으로 채운다 */
+    const MIN_VIEW_W = 620;
+    if (w / view.scale < MIN_VIEW_W) {
+      view.scale = Math.max(w / MIN_VIEW_W, 0.45);
+      const hudH = ($('hud') && $('hud').getBoundingClientRect().height) || 90;
+      const spare = h - DESIGN_H * view.scale;
+      view.oy = Math.max(0, Math.min(spare, hudH + (spare - hudH) * 0.38)) / view.scale;   // 논리 단위
+    }
     view.w = w / view.scale;            // 화면 비율에 따라 보이는 가로 폭이 달라진다
     view.h = DESIGN_H;
     syncHudHeight();
@@ -391,6 +400,7 @@
 
   function setPadsVisible(v) {
     ui.pads.classList.toggle('off', !v);
+    document.body.classList.toggle('dlg-open', !v);   // v9: 메뉴·대화 중엔 작은 화면에서 할 일 카드를 접는다
   }
 
   /* ==========================================================================
@@ -747,12 +757,13 @@
   function updateProximity() {
     const n = state.phase === 'explore' ? nearZone() : null;
     ui.action.classList.toggle('ready', !!n);
-    const hint = state.phase === 'explore' && !n ? urgentHint() : '';
+    const hint = '';   // v9: 떠 있는 힌트 칩 대신 할 일 카드의 '다음' 줄 하나로 안내
     if (hint !== lastHint) {
       lastHint = hint;
       ui.hint.textContent = hint;
-      ui.hint.classList.toggle('hidden', !hint);
+      ui.hint.classList.add('hidden');
     }
+    renderNext(n);
     lastNear = n;
   }
 
@@ -1022,20 +1033,51 @@
   }
 
   /* 지금 가장 급한 것 한 줄 */
-  function urgentHint() {
+  function urgentItem() {
     const items = [];
     for (const z in state.beats) {
       const st = beatStatus(z);
       const w = beatWin(z);
-      if (st === 'open') items.push({ t: w.until, text: '❗ ' + zoneName(z) + (w.at != null ? ' (' + fmtClock(w.at) + ')' : ' · ' + fmtClock(w.until) + '까지') });
-      else if (st === 'upcoming' && w.at != null && w.at - state.clock <= 60) items.push({ t: w.at, text: '⏰ ' + fmtClock(w.at) + ' ' + zoneName(z) });
+      if (st === 'open') items.push({ t: w.until, zone: z, text: '❗ ' + zoneName(z) + (w.at != null ? ' (' + fmtClock(w.at) + ')' : ' · ' + fmtClock(w.until) + '까지') });
+      else if (st === 'upcoming' && w.at != null && w.at - state.clock <= 60) items.push({ t: w.at, zone: z, text: '⏰ ' + fmtClock(w.at) + ' ' + zoneName(z) });
     }
     openTasks().forEach((t) => {
-      items.push({ t: t.deadline + 5, text: '📋 ' + t.title + ' ' + Math.round(t.progress / t.work * 100) + '% · ' + (t.deadline >= WORK_END ? '오늘 중' : fmtClock(t.deadline)) });
+      const mine = t.owner === 'me';
+      items.push({ t: t.deadline + 5, zone: mine ? 'myDesk' : null, text: '📋 ' + t.title + ' ' + Math.round(t.progress / t.work * 100) + '% · ' + (t.deadline >= WORK_END ? '오늘 중' : fmtClock(t.deadline)) + (mine ? '' : ' (' + CREW_NAME[t.owner] + ')') });
     });
-    if (state.clock >= LEAVE_OK) items.push({ t: WORK_END + 1, text: '🛗 엘리베이터에서 퇴근할 수 있어요' });
+    if (state.clock >= LEAVE_OK) items.push({ t: WORK_END + 1, zone: 'elevator', text: '🛗 엘리베이터에서 퇴근할 수 있어요' });
     items.sort((a, b) => a.t - b.t);
-    return items.length ? items[0].text : '';
+    return items[0] || null;
+  }
+  function urgentHint() { const it = urgentItem(); return it ? it.text : ''; }
+
+  /* v9: 그 구역이 어느 쪽에 있는지 (◀ 걸어서 3분 / 여기!) */
+  function zoneDir(zoneId) {
+    const z = ZONES.find((q) => q.id === zoneId);
+    if (!z) return '';
+    if (player.x > z.x - 50 && player.x < z.x + z.w + 50) return '여기!';
+    const d = zoneCenter(z) - player.x;
+    const mins = Math.max(1, Math.round(Math.abs(d) / PX_PER_MIN));
+    return (d < 0 ? '◀ ' : '') + mins + '분' + (d > 0 ? ' ▶' : '');
+  }
+
+  /* v9: 할 일 카드 맨 위 '다음 할 일' 한 줄 */
+  let lastNext = null;
+  function renderNext(near) {
+    const el = $('board-next');
+    if (!el) return;
+    let html;
+    if (state.phase !== 'explore') html = lastNext || '';
+    else if (near) {
+      const open = beatStatus(near.zone.id) === 'open';
+      html = '<span class="nx-tag' + (open ? ' hot' : '') + '">' + (open ? '❗ 지금' : '도착') + '</span><span class="nx-text">' + zoneName(near.zone.id) +
+        (open ? ' — 이야기가 기다려요' : '') + '</span><span class="nx-dir">행동 버튼 👆</span>';
+    } else {
+      const it = urgentItem();
+      html = it ? '<span class="nx-tag">다음</span><span class="nx-text">' + it.text + '</span>' + (it.zone ? '<span class="nx-dir">' + zoneDir(it.zone) + '</span>' : '')
+        : '<span class="nx-text">오늘 할 일을 다 챙겼어요 🎉</span>';
+    }
+    if (html !== lastNext) { lastNext = html; el.innerHTML = html; }
   }
 
   /* ---------- 업무 보드 (HUD) ---------- */
@@ -1045,6 +1087,8 @@
     const list = $('board-list');
     const done = state.tasks.filter((t) => t.done).length;
     $('board-count').textContent = done + '/' + state.tasks.length;
+    const warnN = state.tasks.filter((t) => !t.done && !t.missed && t.deadline < WORK_END && t.deadline - state.clock <= 60).length;
+    el.classList.toggle('has-warn', warnN > 0);
     if (!state.tasks.length) { list.innerHTML = '<div class="bd-empty">오늘은 정해진 업무가 없다</div>'; return; }
     list.innerHTML = state.tasks.map((t) => {
       const pct = Math.round(t.progress / t.work * 100);
@@ -1054,7 +1098,7 @@
       return '<div class="bd-row ' + cls + '" title="' + String(t.def.note || '').replace(/"/g, '&quot;') + '"><div class="bd-top"><span class="bd-title">' +
         (t.done ? '✅ ' : t.missed ? '❌ ' : '') + t.title + '</span><span class="bd-due">' + due + '</span></div>' +
         '<div class="bd-bar"><i style="width:' + pct + '%"></i></div>' +
-        '<div class="bd-meta"><span>' + (t.owner === 'me' ? '👤 ' : '🤝 ') + who + '</span><span>' + pct + '%' +
+        '<div class="bd-meta"><span class="bd-who ' + (t.owner === 'me' ? 'me' : 'crew') + '">' + (t.owner === 'me' ? '내 일' : who + ' 담당') + '</span><span>' + pct + '%' +
         (!t.done && !t.missed && t.owner !== 'me' ? ' → 예상 ' + forecastPct(t) + '%' + (forecastPct(t) < 90 ? ' ⚠' : '') : '') + '</span></div></div>';
     }).join('');
   }
@@ -1063,10 +1107,29 @@
     const b = $('board');
     const h = $('board-head');
     if (!b || !h) return;
-    if (window.innerHeight <= 470) b.classList.add('folded');   // 모바일 가로는 접어서 시작
+    if (window.innerHeight <= 470 || window.innerWidth <= 560) b.classList.add('folded');   // 작은 화면은 '다음 할 일'만 보이게 접어서 시작
+    /* v9.2: '숨기기'를 누르면 작은 📋 딱지만 남는다. 딱지를 누르면 다시 펼친다. (화면 편의 설정만 기억) */
+    const UI_KEY = 'office-survivor.ui.boardMini';
+    try { if (localStorage.getItem(UI_KEY) === '1') b.classList.add('mini'); } catch (e) { /* 저장소 없음 */ }
+    const saveMini = () => { try { localStorage.setItem(UI_KEY, b.classList.contains('mini') ? '1' : '0'); } catch (e) { /* 무시 */ } };
+    const sync = () => {
+      const open = !b.classList.contains('folded') && !b.classList.contains('mini');
+      h.setAttribute('aria-expanded', String(open));
+      const more = h.querySelector('.bd-more');
+      if (more) more.textContent = open ? '접기 ▲' : '목록 ▼';
+    };
+    sync();
     h.addEventListener('click', () => {
-      b.classList.toggle('folded');
-      h.setAttribute('aria-expanded', String(!b.classList.contains('folded')));
+      if (b.classList.contains('mini')) { b.classList.remove('mini'); saveMini(); }
+      else b.classList.toggle('folded');
+      sync();
+    });
+    const hide = $('board-hide');
+    if (hide) hide.addEventListener('click', (e) => {
+      e.stopPropagation();
+      b.classList.add('mini', 'folded');
+      saveMini();
+      sync();
     });
   })();
 
@@ -1082,16 +1145,17 @@
   }
 
   function actionHint(a) {
-    const parts = ['⏱ ' + (a.cost || 0) + '분'];
+    const pill = (cls, t) => '<span class="pill ' + cls + '">' + t + '</span>';
+    const parts = [pill('time', (a.cost || 0) + '분')];
+    if (a.progress && !a.delegate) parts.push(pill('work', '진척+' + a.progress + '%'));
+    if (a.delegate) parts.push(pill('work', '맡기기'));
+    if (a.assist) parts.push(pill('work', CREW_NAME[a.assist] + ' 돕기'));
+    if (a.coach) parts.push(pill('work', CREW_NAME[a.coach] + ' 속도↑'));
     const e = effOf(a.effects);
-    const names = { mental: '멘탈', team: '팀워크', trust: '신뢰' };
-    STAT_KEYS.forEach((k) => { if (e[k]) parts.push(names[k] + ' ' + (e[k] > 0 ? '+' : '') + e[k]); });
-    if (a.progress && !a.delegate) parts.push('진척 +' + a.progress + '%');
-    if (a.delegate) parts.push('업무 위임');
-    if (a.assist) parts.push(CREW_NAME[a.assist] + ' 업무 거들기');
-    if (!a.once && state.usedCount[a.id]) parts.push('두 번째부터 효과 절반');
-    if (a.coach) parts.push(CREW_NAME[a.coach] + ' 속도 ↑');
-    return parts.join(' · ');
+    const names = { mental: '멘탈', team: '팀', trust: '신뢰' };
+    STAT_KEYS.forEach((k) => { if (e[k]) parts.push(pill(e[k] > 0 ? 'up' : 'down', names[k] + (e[k] > 0 ? '+' : '') + e[k])); });
+    if (!a.once && state.usedCount[a.id]) parts.push(pill('half', '반복 ½'));
+    return '<span class="pills">' + parts.join('') + '</span>';
   }
 
   function zoneBlurb(zoneId) {
@@ -1163,7 +1227,7 @@
     zoneActions(zoneId).forEach((a) => {
       const why = actionUsable(a);
       if (why === null) return;
-      menuButton(a.label, why ? why : actionHint(a) + (a.desc ? ' — ' + a.desc : ''), { disabled: !!why, cls: a.photo ? 'photo' : '' }, () => runAction(zoneId, a));
+      menuButton(a.label, why ? why : actionHint(a) + (a.desc ? '<span class="hdesc">' + a.desc + '</span>' : ''), { disabled: !!why, cls: a.photo ? 'photo' : '' }, () => runAction(zoneId, a));
     });
 
     if (zoneId === 'elevator') {
@@ -2886,12 +2950,12 @@
     const hint = $('intro-hint');
     if (s) {
       startBtn.textContent = '이어서 하기 · ' + (s.dayIndex + 1) + '일차';
-      if (hint) hint.textContent = '저장된 진행이 있습니다 — ' + (s.dayIndex + 1) + '일차 ' +
+      if (hint) hint.textContent = '저장된 하루가 있어요 · ' + (s.dayIndex + 1) + '일차 ' +
         (typeof s.clock === 'number' ? fmtClock(s.clock) : ZONES[clamp(s.step | 0, 0, ELEVATOR_INDEX)].timeLabel);
       if (newBtn) newBtn.classList.remove('hidden');
     } else {
       startBtn.textContent = '출근하기 · 1일차 09:00';
-      if (hint) hint.textContent = '사흘 연속 스토리 · 순서는 자유, 시간이 자원 — 진행은 자동 저장';
+      if (hint) hint.textContent = '진행은 자동으로 저장돼요';
       if (newBtn) newBtn.classList.add('hidden');
     }
   }
@@ -4060,6 +4124,9 @@
   }
 
   /* ---- 구역 표지 / 말풍선 ---- */
+  /* v9: 화면이 작아 캔버스가 축소되면 글씨는 그만큼 키운다 (최대 1.6배) */
+  function textScale() { return clamp(0.9 / (view.scale || 1), 1, 1.6); }
+
   function drawZonePlate(c, z, camX, index) {
     const cx = zoneCenter(z) - camX;
     /* v8: 잠금 대신 '지금 상태' — ❗ 열린 사건 / ⏰ 예정 / ✓ 끝 / ✕ 놓침 */
@@ -4071,9 +4138,10 @@
     const pre = st === 'open' ? '❗ ' : st === 'upcoming' && bw && bw.at != null ? '⏰' + fmtClock(bw.at) + ' ' : done ? '✓ ' : locked ? '✕ ' : '';
     const label = pre + z.name + (z.id === 'elevator' ? (state.clock >= LEAVE_OK ? ' · 퇴근 가능' : ' · 외근') : '');
     void index;
-    c.font = '800 11px "Noto Sans KR", "Malgun Gothic", sans-serif';
+    const ts = textScale();
+    c.font = '800 ' + Math.round(11 * ts) + 'px "Noto Sans KR", "Malgun Gothic", sans-serif';
     const tw = c.measureText(label).width;
-    const w = tw + 22, h = 20;
+    const w = tw + 22 * ts, h = 20 * ts;
     const x = cx - w / 2, y = 498;
 
     c.globalAlpha = locked ? 0.55 : 1;
@@ -4081,7 +4149,7 @@
     strokeRR(c, x, y, w, h, 10, current ? 'rgba(108, 243, 164, 0.9)' : done ? 'rgba(120, 200, 255, 0.5)' : 'rgba(255,255,255,0.25)', 1.5);
     c.fillStyle = current ? '#b7ffd2' : done ? '#bcd9f5' : '#d5dde8';
     c.textAlign = 'center';
-    c.fillText(label, cx, y + 14);
+    c.fillText(label, cx, y + h * 0.7);
     c.textAlign = 'left';
     c.globalAlpha = 1;
 
@@ -4100,9 +4168,10 @@
     if (!target) return;
     const anchor = ZONE_ANCHOR[target.id];
     if (!anchor) return;
-    c.font = '800 12px "Noto Sans KR", "Malgun Gothic", sans-serif';
+    const ts = textScale();
+    c.font = '800 ' + Math.round(12 * ts) + 'px "Noto Sans KR", "Malgun Gothic", sans-serif';
     const tw = c.measureText(text).width;
-    const w = tw + 24, h = 28;
+    const w = tw + 24 * ts, h = 28 * ts;
     let x = anchor.x - camX - w / 2;
     x = clamp(x, 8, view.w - w - 8);
     const y = anchor.y - h - 6;
@@ -4119,7 +4188,7 @@
     c.closePath(); c.fill();
     c.fillStyle = good ? '#1d6b46' : '#5b6472';
     c.textAlign = 'center';
-    c.fillText(text, x + w / 2, y + 18);
+    c.fillText(text, x + w / 2, y + h * 0.65);
     c.textAlign = 'left';
     c.globalAlpha = 1;
   }
@@ -4260,8 +4329,16 @@
     ctx.fillStyle = PAL.floorBot;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const k = view.dpr * view.scale;
+    if (view.oy) {          // v9 세로 화면: 위는 천장·벽, 아래는 바닥 색으로 이어 붙인다
+      const top = Math.round(view.oy * k);
+      const g = ctx.createLinearGradient(0, 0, 0, top);
+      g.addColorStop(0, '#fff6ea');
+      g.addColorStop(1, PAL.ceil);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, canvas.width, top + 1);
+    }
     const sh = FX.offset();
-    ctx.setTransform(k, 0, 0, k, sh.x * k, sh.y * k);
+    ctx.setTransform(k, 0, 0, k, sh.x * k, (sh.y + (view.oy || 0)) * k);
 
     if (state.outside) {          // v8: 외근 중에는 사무실 대신 현장
       drawOutside(ctx);
@@ -4337,7 +4414,7 @@
       const n = lastNear;
       if (n) {
         const open = beatStatus(n.zone.id) === 'open';
-        drawBubble(ctx, camX, n.zone, (open ? '❗ ' : '␣ ') + '행동 · ' + n.zone.name, open);
+        drawBubble(ctx, camX, n.zone, (open ? '❗ ' : '') + '행동 · ' + n.zone.name, open);
       }
     }
 

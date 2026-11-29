@@ -1,4 +1,4 @@
-const CACHE_NAME = 'office-survivor-v8-open-20261129';
+const CACHE_NAME = 'office-survivor-v9-4-red-20261129';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS = [
   './content-open.js',
   './art-extra.js',
   './game.js',
+  './v9-cute.css',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png'
