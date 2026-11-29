@@ -1,4 +1,4 @@
-const CACHE_NAME = 'office-survivor-v3';
+const CACHE_NAME = 'office-survivor-v3-tl-20261129';
 const ASSETS = [
   './',
   './index.html',
@@ -23,18 +23,42 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+/* 문서·스크립트는 네트워크 우선(새 배포가 바로 반영), 실패하면 캐시.
+   이미지·아이콘은 캐시 우선. API는 항상 네트워크(없으면 game.js가 Mock 처리). */
 self.addEventListener('fetch', (e) => {
-  // API 요청은 캐시하지 않고 항상 네트워크로 전달 (백엔드가 없으면 game.js가 Mock으로 처리)
-  if (e.request.method !== 'GET' || e.request.url.includes('/api/')) return;
+  const req = e.request;
+  if (req.method !== 'GET' || req.url.includes('/api/')) return;
 
-  // 캐시 우선 + 백그라운드 갱신 → 새 버전 배포 시 다음 로드에서 바로 반영된다
-  e.respondWith(
-    caches.match(e.request).then((cached) => {
-      const network = fetch(e.request)
+  let isDoc = false;
+  try {
+    const url = new URL(req.url);
+    isDoc = req.mode === 'navigate' || /\.(html|js|json|css)$/i.test(url.pathname) || url.pathname.endsWith('/');
+  } catch (err) {
+    isDoc = false;
+  }
+
+  if (isDoc) {
+    e.respondWith(
+      fetch(req)
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+    );
+    return;
+  }
+
+  e.respondWith(
+    caches.match(req).then((cached) => {
+      const network = fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
           }
           return res;
         })

@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>오피스 서바이버 v2 — 횡스크롤 직장 어드벤처</title>
+  <title>오피스 서바이버 v3 — 팀장의 사흘</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icons/icon-192.png" />
   <meta name="theme-color" content="#12161f" />
-  <meta name="description" content="전투 없이, 횡으로 걸으며 선택으로 회사 하루를 넘기는 직장 생활 어드벤처" />
+  <meta name="description" content="외식 프랜차이즈 마케팅 팀장의 사흘 — 위와 아래 사이에서 선택으로 팀을 챙기는 횡스크롤 직장 어드벤처" />
   <style>
     :root {
       --bg: #10141c;
@@ -16,8 +16,8 @@
       --text: #f2f5fa;
       --muted: #9aa8bd;
       --mental: #46d67d;
+      --team: #ffb454;
       --trust: #5aa9ff;
-      --work: #ffb454;
       --accent: #7cc4ff;
       --hud-h: 46px;
     }
@@ -50,14 +50,25 @@
     }
     .clock .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 
+    .daychip {
+      flex: 0 0 auto; font-size: 11px; font-weight: 900; letter-spacing: -0.2px; color: #ffe0a3;
+      padding: 3px 8px; border-radius: 8px; background: rgba(255, 183, 77, 0.14);
+      border: 1px solid rgba(255, 183, 77, 0.42); white-space: nowrap;
+    }
+    .daychip .short { display: none; }
+    @media (max-width: 760px) {
+      .daychip .full { display: none; }
+      .daychip .short { display: inline; }
+    }
+
     .stats { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; }
     .stat { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; }
     .stat .name { flex: 0 0 auto; font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: -0.2px; }
     .stat .bar { position: relative; flex: 1 1 auto; height: 7px; min-width: 24px; border-radius: 99px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
     .stat .bar > i { position: absolute; inset: 0 auto 0 0; width: 50%; border-radius: 99px; transition: width 0.55s cubic-bezier(.2,.8,.2,1); }
     .stat[data-stat="mental"] .bar > i { background: linear-gradient(90deg, #2fae63, var(--mental)); }
+    .stat[data-stat="team"]   .bar > i { background: linear-gradient(90deg, #d98a2b, var(--team)); }
     .stat[data-stat="trust"]  .bar > i { background: linear-gradient(90deg, #2f77c9, var(--trust)); }
-    .stat[data-stat="work"]   .bar > i { background: linear-gradient(90deg, #d98a2b, var(--work)); }
     .stat .val { flex: 0 0 auto; width: 20px; text-align: right; font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; }
 
     .hud-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
@@ -235,6 +246,11 @@
     /* 엔딩 */
     #ending { z-index: 65; }
     #ending .card { width: min(600px, 96vw); border-width: 2px; max-height: 94vh; }
+    /* 긴 엔딩/결산 카드에서도 버튼은 항상 보이게 */
+    #ending .card .modal-actions {
+      position: sticky; bottom: -20px; margin: 0 -4px; padding: 8px 4px 2px;
+      background: linear-gradient(180deg, rgba(16, 23, 36, 0) 0%, rgba(16, 23, 36, 0.97) 45%);
+    }
     .end-emoji { font-size: 40px; line-height: 1; margin-bottom: 6px; }
     .end-title { font-size: 25px; font-weight: 900; letter-spacing: -0.8px; margin: 0 0 4px; }
     .end-sub { font-size: 11.5px; font-weight: 700; color: var(--muted); margin-bottom: 12px; }
@@ -243,6 +259,28 @@
     .end-stat { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px; padding: 8px; text-align: center; }
     .end-stat .n { font-size: 10.5px; color: var(--muted); font-weight: 700; }
     .end-stat .v { font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; }
+    .end-stat .d { font-size: 10px; font-weight: 800; margin-left: 4px; }
+    .end-stat .d.up { color: #7df3ae; }
+    .end-stat .d.down { color: #ff9db3; }
+    .end-team { margin: 4px 0 12px; padding: 9px 11px; border-radius: 10px; background: rgba(124, 196, 255, 0.07); border: 1px solid rgba(124, 196, 255, 0.22); }
+    .end-team .et-head { font-size: 11px; font-weight: 900; color: var(--accent); margin-bottom: 5px; }
+    .end-team .et-row { font-size: 11px; color: #cfdaea; line-height: 1.55; }
+    .log-day { margin: 6px 0 2px; font-size: 10.5px; font-weight: 900; color: #ffd76a; letter-spacing: 0.3px; }
+    .log-wrap { margin: 2px 0 10px; }
+    .log-wrap > summary {
+      cursor: pointer; list-style: none; font-size: 11px; font-weight: 800; color: #b9cbe3;
+      background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px; padding: 7px 10px;
+    }
+    .log-wrap > summary::-webkit-details-marker { display: none; }
+    .log-wrap[open] > summary { margin-bottom: 6px; color: #e8eef8; }
+    #daysum { z-index: 62; }
+    #daysum .card { width: min(600px, 96vw); border-width: 2px; border-color: rgba(255, 183, 77, 0.55); max-height: 94vh; }
+    .ds-badge { font-size: 11px; font-weight: 900; letter-spacing: 1px; color: #ffd76a; margin-bottom: 4px; }
+    .ds-title { font-size: 21px; font-weight: 900; letter-spacing: -0.6px; margin: 0 0 2px; }
+    .ds-sub { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 10px; }
+    .ds-night { font-size: 11px; font-weight: 800; color: #a8e6c0; background: rgba(70, 214, 125, 0.09); border-radius: 8px; padding: 7px 9px; margin: 8px 0 6px; line-height: 1.45; }
+    .ds-comment { font-size: 11.5px; color: #ffe0a3; background: rgba(255, 193, 7, 0.07); border-radius: 8px; padding: 7px 9px; margin-bottom: 10px; line-height: 1.5; }
     .end-log { margin: 10px 0 14px; display: grid; gap: 5px; }
     .end-log div { font-size: 11px; color: #c3d2e5; display: flex; gap: 6px; }
     .end-log .z { color: var(--accent); font-weight: 800; flex: 0 0 62px; }
@@ -287,9 +325,15 @@
       .end-stat { padding: 4px; }
       .end-stat .n { font-size: 9px; }
       .end-stat .v { font-size: 14px; }
+      .ds-title { font-size: 16px; }
+      .ds-sub { font-size: 10px; margin-bottom: 5px; }
+      .ds-night, .ds-comment { font-size: 9.5px; padding: 5px 7px; margin: 5px 0 4px; }
+      .end-team { padding: 6px 8px; }
+      .end-team .et-row { font-size: 10px; }
       .end-log { margin: 5px 0 7px; gap: 2px; }
       .end-log div { font-size: 9.5px; }
       .end-log .z { flex-basis: 52px; }
+      .log-wrap > summary { font-size: 10px; padding: 5px 8px; }
       .end-tip { font-size: 9.5px; padding: 6px 8px; margin-bottom: 7px; line-height: 1.4; }
       #ending .card { padding: 12px 14px; }
       .card .modal-actions .btn { font-size: 10.5px; padding: 6px 11px; }
@@ -311,21 +355,25 @@
   <!-- HUD -->
   <div id="hud">
     <div class="clock"><span class="dot"></span><span id="hud-time">09:00</span></div>
+    <div class="daychip" id="hud-day">
+      <span class="full" id="hud-day-full">1일차 · 월</span>
+      <span class="short" id="hud-day-short">D1</span>
+    </div>
     <div class="stats">
       <div class="stat" data-stat="mental">
         <span class="name">멘탈</span>
-        <div class="bar"><i id="bar-mental" style="width:62%"></i></div>
-        <span class="val" id="val-mental">62</span>
+        <div class="bar"><i id="bar-mental" style="width:60%"></i></div>
+        <span class="val" id="val-mental">60</span>
+      </div>
+      <div class="stat" data-stat="team">
+        <span class="name">팀워크</span>
+        <div class="bar"><i id="bar-team" style="width:50%"></i></div>
+        <span class="val" id="val-team">50</span>
       </div>
       <div class="stat" data-stat="trust">
-        <span class="name">신뢰도</span>
-        <div class="bar"><i id="bar-trust" style="width:55%"></i></div>
-        <span class="val" id="val-trust">55</span>
-      </div>
-      <div class="stat" data-stat="work">
-        <span class="name">업무</span>
-        <div class="bar"><i id="bar-work" style="width:40%"></i></div>
-        <span class="val" id="val-work">40</span>
+        <span class="name">신뢰</span>
+        <div class="bar"><i id="bar-trust" style="width:50%"></i></div>
+        <span class="val" id="val-trust">50</span>
       </div>
     </div>
     <div class="hud-right">
@@ -365,18 +413,20 @@
   <!-- 인트로 -->
   <div class="overlay" id="intro">
     <div class="card">
-      <div class="logo">OFFICE SURVIVOR · V2</div>
-      <h2>전투는 없습니다.<br />오늘 하루를 어떻게 넘길까요?</h2>
-      <p>사무실을 횡으로 걸어 다니며 사람과 사건을 마주하고, 선택으로 하루를 넘깁니다.
-        멘탈·신뢰도·업무 세 가지가 오늘의 엔딩을 결정합니다.</p>
+      <div class="logo">OFFICE SURVIVOR · V3</div>
+      <h2>이번엔 챙기는 쪽입니다.<br />팀장의 사흘을 넘겨 보세요.</h2>
+      <p>외식 프랜차이즈 본사 마케팅 팀장. 위에서는 숫자를 재촉하고, 아래에서는 팀원 셋이 기다립니다.
+        배분하고, 수습하고, 보고하는 사흘의 선택이 마지막 엔딩을 정합니다.</p>
       <div class="how">
         <div><b>◀ ▶</b> 이동 · <b>Shift</b> 달리기 · 모바일은 화면 아래 패드</div>
-        <div><b>Space / E</b> 상호작용 · 가까이 가면 말풍선이 뜹니다</div>
-        <div><b>1 ~ 4</b> 선택지 · 키보드로도 고를 수 있습니다</div>
+        <div><b>Space / E</b> 행동 · 가까이 가면 말풍선이 뜹니다</div>
+        <div><b>1일차 → 2일차 → 3일차</b> 선택이 다음 날 사건으로 돌아옵니다</div>
       </div>
       <div class="modal-actions">
-        <button class="btn primary" id="btn-start">출근하기 · 09:00</button>
+        <button class="btn ghost hidden" id="btn-newgame">처음부터</button>
+        <button class="btn primary" id="btn-start">출근하기 · 1일차 09:00</button>
       </div>
+      <div class="status" id="intro-hint">사흘 연속 스토리 — 진행은 자동으로 저장됩니다</div>
     </div>
   </div>
 
@@ -416,6 +466,22 @@
     </div>
   </div>
 
+  <!-- 1·2일차 결산 -->
+  <div class="overlay hidden" id="daysum">
+    <div class="card">
+      <div class="ds-badge" id="ds-badge">1일차 · 월요일 결산</div>
+      <h2 class="ds-title" id="ds-title">마감 폭탄 &amp; 업무 배분</h2>
+      <div class="ds-sub" id="ds-sub"></div>
+      <div class="end-log" id="ds-log"></div>
+      <div class="end-stats" id="ds-stats"></div>
+      <div class="ds-night" id="ds-night"></div>
+      <div class="ds-comment" id="ds-comment"></div>
+      <div class="modal-actions">
+        <button class="btn primary" id="btn-nextday">2일차 출근하기 ▶</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 엔딩 -->
   <div class="overlay hidden" id="ending">
     <div class="card">
@@ -424,11 +490,15 @@
       <div class="end-sub" id="end-sub"></div>
       <div class="end-lines" id="end-lines"></div>
       <div class="end-stats" id="end-stats"></div>
-      <div class="end-log" id="end-log"></div>
+      <div class="end-team" id="end-team"></div>
+      <details class="log-wrap" id="log-wrap">
+        <summary id="log-summary">📋 선택 기록 보기</summary>
+        <div class="end-log" id="end-log"></div>
+      </details>
       <div class="end-tip" id="end-tip"></div>
       <div class="modal-actions">
         <button class="btn ghost" id="btn-ending-story">📝 내 썰로 새 하루</button>
-        <button class="btn primary" id="btn-ending-retry">다시 하루 시작</button>
+        <button class="btn primary" id="btn-ending-retry">1일차부터 다시</button>
       </div>
     </div>
   </div>

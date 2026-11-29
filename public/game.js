@@ -1,10 +1,14 @@
 /* ============================================================================
- * 오피스 서바이버 v2 — 횡스크롤 직장 생활 어드벤처
+ * 오피스 서바이버 v3 — 팀장 시점 · 3일 연속 스토리
  *
- *   전투 없음. 넓은 사무실을 좌우로 걸어 다니며 5개 구역(내 자리 → 탕비실 →
- *   회의실 → 복도 → 엘리베이터)의 이벤트를 만나고, 선택으로 멘탈·신뢰도·업무를
- *   바꿔 하루의 엔딩을 만든다. 현실 인증(컵 사진)은 스킵 치트가 아니라
- *   오후 회의실의 히든 선택지를 여는 '카페인 방어막' 버프다.
+ *   전투 없음. 넓은 사무실을 좌우로 걸어 다니며 6개 구역(내 자리 → 팀원 자리 A →
+ *   탕비실 → 회의실 → 복도·자판기 → 엘리베이터)의 사건을 만난다. 주인공은
+ *   외식 프랜차이즈 본사 마케팅 팀장. 위(부대표)와 아래(팀원), 외부(매장·인플루언서)
+ *   사이에서 선택으로 '내 멘탈 · 팀워크 · 임원 신뢰'를 움직이고 1일차 → 2일차 →
+ *   3일차가 이어진다. 2·3일차 사건은 1일차 선택의 결과로 달라진다.
+ *
+ *   현실 인증(컵 사진)은 스킵 치트가 아니라 회의실 히든 선택지를 여는
+ *   '카페인 방어막' 버프이며, 진행 상태는 localStorage에 저장된다.
  *
  *   렌더링: Canvas 2D (외부 라이브러리 없음 → 오프라인/PWA에서도 그대로 동작)
  *   UI    : HUD·대화·선택지·모달은 HTML/CSS (모바일 844×390에서 겹침 없음)
@@ -13,21 +17,31 @@
   'use strict';
 
   const C = window.OFFICE_CONTENT;
-  const ZONES = C.ZONES;                 // 5개 구역 (앞 4개가 이벤트, 마지막이 결산)
-  const ENDINGS = C.ENDINGS;             // 스탯 조합별 멀티 엔딩
-  const WORLD_WIDTH = C.WORLD_WIDTH;     // 2600px
+  const ZONES = C.ZONES;                 // 6개 구역 (앞 5개가 이벤트, 마지막이 결산)
+  const DAYS = C.DAYS;                   // 1~3일차
+  const ENDINGS = C.ENDINGS;             // 3일차 최종 멀티 엔딩
+  const EARLY = C.EARLY;                 // 스탯 0 조기 엔딩
+  const WORLD_WIDTH = C.WORLD_WIDTH;     // 3000px
   const GROUND_Y = 470;                  // 바닥(발) y
   const DESIGN_H = 540;                  // 논리 세로 기준
   const WALK_SPEED = 195;
   const RUN_SPEED = 340;
-  const START = { mental: 62, trust: 55, work: 40 };
-  const EVENT_KEYS = ['desk', 'pantry', 'meeting', 'hall'];
+  const START = C.START;
+  const ELEVATOR_INDEX = ZONES.length - 1;
+  const EVENT_KEYS = ZONES.slice(0, ELEVATOR_INDEX).map((z) => z.id);
+  const SAVE_KEY = 'office-survivor.v3.save';
+  const STAT_KEYS = ['mental', 'team', 'trust'];
   const OPEN_MSG = {
-    pantry: '탕비실이 열렸다 · 커피 한 잔',
-    meeting: '회의실 시간이다',
-    hall: '복도로 나설 시간',
+    myDesk: '내 자리에서 하루를 연다',
+    teamA: '팀원 자리, 오늘의 배분',
+    pantry: '탕비실, 5분의 여유',
+    meeting: '회의실, 윗선의 시간',
+    teamB: '복도, 현장에서 온 소식',
     elevator: '엘리베이터 앞에서 하루를 정리하자'
   };
+
+  // 기존 v2 구역 아트를 새 월드 좌표로 옮기는 오프셋
+  const ART_DX = { myDesk: 0, teamA: 400, pantry: 460, meeting: 330, teamB: 250, elevator: 350 };
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -37,20 +51,25 @@
    * 0. 상태
    * ========================================================================*/
   const state = {
-    day: C.DEFAULT_DAY,
-    mental: START.mental,
-    trust: START.trust,
-    work: START.work,
-    step: 0,               // 0..3 = 진행할 이벤트, 4 = 엘리베이터 결산
+    dayIndex: 0,
+    day: DAYS[0],
+    stats: { mental: START.mental, team: START.team, trust: START.trust },
+    step: 0,               // 0..4 = 진행할 이벤트, 5 = 엘리베이터 결산
     caffeine: false,
-    phase: 'intro',        // intro | explore | dialogue | photo | story | ending
+    phase: 'intro',        // intro | explore | dialogue | photo | story | daysum | ending
     displayHour: 9,        // 화면에 보이는 시각(부드럽게 이동)
     hourTarget: 9,
-    log: [],
-    endingId: null
+    flags: {},
+    log: [],               // { day, zone, label } — 3일 누적
+    dayLog: [],            // 오늘 하루 선택 로그
+    dayStart: { mental: START.mental, team: START.team, trust: START.trust },
+    endingId: null,
+    early: null,
+    isCustom: false,
+    pendingSave: null
   };
 
-  const player = { x: 250, dir: 1, walk: 0, moving: false, running: false, hold: 0 };
+  const player = { x: 300, dir: 1, walk: 0, moving: false, running: false, hold: 0 };
   const camera = { x: 0 };
   const view = { w: 960, h: DESIGN_H, scale: 1, dpr: 1 };
   const keys = { left: false, right: false, run: false };
@@ -83,8 +102,10 @@
    * ========================================================================*/
   const ui = {
     time: $('hud-time'),
-    bars: { mental: $('bar-mental'), trust: $('bar-trust'), work: $('bar-work') },
-    vals: { mental: $('val-mental'), trust: $('val-trust'), work: $('val-work') },
+    dayFull: $('hud-day-full'),
+    dayShort: $('hud-day-short'),
+    bars: { mental: $('bar-mental'), team: $('bar-team'), trust: $('bar-trust') },
+    vals: { mental: $('val-mental'), team: $('val-team'), trust: $('val-trust') },
     buff: $('buff-chip'),
     toast: $('toast'),
     pads: $('pads'),
@@ -110,8 +131,18 @@
     endSub: $('end-sub'),
     endLines: $('end-lines'),
     endStats: $('end-stats'),
+    endTeam: $('end-team'),
     endLog: $('end-log'),
-    endTip: $('end-tip')
+    endTip: $('end-tip'),
+    daysum: $('daysum'),
+    dsBadge: $('ds-badge'),
+    dsTitle: $('ds-title'),
+    dsSub: $('ds-sub'),
+    dsLog: $('ds-log'),
+    dsStats: $('ds-stats'),
+    dsNight: $('ds-night'),
+    dsComment: $('ds-comment'),
+    dsNext: $('btn-nextday')
   };
 
   function setPadsVisible(v) {
@@ -130,8 +161,10 @@
 
   function refreshHud() {
     ui.time.textContent = fmtHour(state.displayHour);
-    for (const k of ['mental', 'trust', 'work']) {
-      const v = Math.round(state[k]);
+    if (ui.dayFull) ui.dayFull.textContent = state.day.badge + (state.day.weekday && state.day.weekday !== state.day.badge ? ' · ' + state.day.weekday : '');
+    if (ui.dayShort) ui.dayShort.textContent = state.isCustom ? '썰' : 'D' + (state.dayIndex + 1);
+    for (const k of STAT_KEYS) {
+      const v = Math.round(state.stats[k]);
       ui.bars[k].style.width = clamp(v, 0, 100) + '%';
       ui.vals[k].textContent = v;
     }
@@ -168,12 +201,12 @@
 
   function applyStats(effects, silent) {
     const diffs = {};
-    for (const k of ['mental', 'trust', 'work']) {
+    for (const k of STAT_KEYS) {
       const d = Number(effects && effects[k]) || 0;
       if (!d) continue;
-      const before = state[k];
-      state[k] = clamp(before + d, 0, 100);
-      diffs[k] = Math.round(state[k] - before);
+      const before = state.stats[k];
+      state.stats[k] = clamp(before + d, 0, 100);
+      diffs[k] = Math.round(state.stats[k] - before);
     }
     refreshHud();
     if (!silent) for (const k in diffs) pulseStat(k, diffs[k]);
@@ -249,12 +282,16 @@
    * 5. 구역 / 진행 로직
    * ========================================================================*/
   const ZONE_ANCHOR = {
-    desk: { x: 305, y: 292 },
-    pantry: { x: 862, y: 232 },
-    meeting: { x: 1302, y: 92 },
-    hall: { x: 1998, y: 288 },
-    elevator: { x: 2432, y: 104 }
+    myDesk: { x: 310, y: 296 },
+    teamA: { x: 762, y: 296 },
+    pantry: { x: 1210, y: 244 },
+    meeting: { x: 1830, y: 176 },
+    teamB: { x: 2350, y: 296 },
+    elevator: { x: 2760, y: 168 }
   };
+
+  // 팀원 NPC가 서 있는 월드 좌표 (발 기준)
+  const NPC_AT = { teamA: 700, pantry: 1210, meeting: 1862, teamB: 2332 };
 
   function zoneCenter(z) { return z.x + z.w / 2; }
   function zoneIndex(id) { return ZONES.findIndex((z) => z.id === id); }
@@ -325,16 +362,40 @@
     photoChoice: null
   };
 
+  function snapshot() {
+    return {
+      flags: state.flags,
+      mental: state.stats.mental,
+      team: state.stats.team,
+      trust: state.stats.trust,
+      caffeine: state.caffeine,
+      day: state.day.id
+    };
+  }
+
   function eventOf(zoneId) {
-    if (zoneId === 'elevator') return { speaker: state.day.elevator.speaker, lines: state.day.elevator.lines, choices: null };
-    return state.day.events[zoneId];
+    if (zoneId === 'elevator') {
+      const e = state.day.elevator;
+      return { speaker: e.speaker, lines: e.lines, choices: null, npc: null };
+    }
+    const ev = state.day.zones[zoneId];
+    if (ev && ev.variants) {
+      for (let i = 0; i < ev.variants.length; i++) {
+        const v = ev.variants[i];
+        if (!v.when || v.when(snapshot())) {
+          return Object.assign({}, ev, v, { lines: v.lines || ev.lines, choices: v.choices || ev.choices });
+        }
+      }
+    }
+    return ev;
   }
 
   function openDialogue(zoneId) {
     const ev = eventOf(zoneId);
     state.phase = 'dialogue';
     dlg.zoneId = zoneId;
-    dlg.lines = ev.lines.slice();
+    dlg.lines = (ev.lines || []).slice();
+    if (!dlg.lines.length) dlg.lines = ['…'];
     dlg.idx = 0;
     dlg.stage = 'lines';
     dlg.choice = null;
@@ -371,12 +432,13 @@
         dlg.idx++;
         renderLine();
       } else if (dlg.zoneId === 'elevator') {
-        showEnding();
+        finishDay();
       } else {
         dlg.stage = 'choices';
         renderChoices();
       }
     } else if (dlg.stage === 'result') {
+      if (state.early) { showEnding(true); return; }
       const zoneId = dlg.zoneId;
       closeDialogue();
       advanceStep(zoneId);
@@ -400,7 +462,7 @@
     dlg.stage = 'choices';
 
     ev.choices.forEach((ch, i) => {
-      const locked = ch.requires === 'caffeine' && !state.caffeine;
+      const locked = ch.req === 'caffeine' && !state.caffeine;
       const btn = document.createElement('button');
       btn.className = 'choice' + (ch.photo ? ' photo' : '') + (locked ? ' locked' : '');
       btn.disabled = locked;
@@ -433,7 +495,15 @@
       ui.buff.classList.remove('hidden');
       updateDialogueTag();
     }
-    state.log.push({ zone: ZONES[zoneIndex(dlg.zoneId)].name, label: ch.label.replace(/^📷\s*/, '') });
+    if (ch.flag) state.flags[ch.flag] = true;
+    const entry = {
+      day: state.dayIndex + 1,
+      dayBadge: state.day.badge,
+      zone: ZONES[zoneIndex(dlg.zoneId)].name,
+      label: ch.label.replace(/^📷\s*/, '')
+    };
+    state.log.push(entry);
+    state.dayLog.push(entry);
     dlg.stage = 'result';
     dlg.choice = ch;
 
@@ -442,8 +512,8 @@
 
     const chips = document.createElement('div');
     chips.className = 'deltas';
-    const names = { mental: '멘탈', trust: '신뢰도', work: '업무' };
-    for (const k of ['mental', 'trust', 'work']) {
+    const names = { mental: '멘탈', team: '팀워크', trust: '신뢰' };
+    for (const k of STAT_KEYS) {
       const d = diffs[k];
       if (!d) continue;
       const s = document.createElement('span');
@@ -466,14 +536,24 @@
     b.onclick = advanceDialogue;
     ui.dlgActions.appendChild(b);
     refreshHud();
+    state.early = earlyCheck();
+    saveGame();
+  }
+
+  /* 스탯이 0이 되면 그 자리에서 하루가 끝난다 */
+  function earlyCheck() {
+    for (const k of STAT_KEYS) {
+      if (state.stats[k] <= 0) return k;
+    }
+    return null;
   }
 
   function advanceStep(fromZoneId) {
-    state.step = Math.min(4, state.step + 1);
+    state.step = Math.min(ELEVATOR_INDEX, state.step + 1);
     const z = ZONES[state.step];
     state.hourTarget = z.hour;
-    if (state.step === 4) {
-      toast('🌇 18:00 — 엘리베이터 앞에서 하루를 정리하자', 2600);
+    if (state.step === ELEVATOR_INDEX) {
+      toast('🌇 18:30 — 엘리베이터 앞에서 하루를 정리하자', 2600);
     } else {
       toast('🕘 ' + z.timeLabel + ' — ' + (OPEN_MSG[z.id] || z.name + '이 열렸다'), 2400);
     }
@@ -588,44 +668,158 @@
   /* ==========================================================================
    * 9. 하루 시작 / 썰로 만들기 / 엔딩
    * ========================================================================*/
-  function resetGame(day) {
-    state.day = day || C.DEFAULT_DAY;
-    if (!state.day.events) state.day = C.DEFAULT_DAY;
-    state.mental = START.mental;
-    state.trust = START.trust;
-    state.work = START.work;
+  /* ---------------- 세이브 / 로드 (localStorage) ---------------- */
+  function saveGame() {
+    if (state.isCustom || state.phase === 'ending') return;
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({
+        v: 3,
+        dayIndex: state.dayIndex,
+        stats: state.stats,
+        flags: state.flags,
+        caffeine: state.caffeine,
+        log: state.log,
+        step: state.step
+      }));
+    } catch (e) { /* 저장이 막힌 브라우저는 그냥 진행 */ }
+  }
+
+  function readSave() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      if (!s || s.v !== 3 || typeof s.dayIndex !== 'number' || s.dayIndex < 0 || s.dayIndex > 2) return null;
+      if (!s.stats || typeof s.stats.mental !== 'number') return null;
+      return s;
+    } catch (e) { return null; }
+  }
+
+  function clearSave() {
+    try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+    state.pendingSave = null;
+  }
+
+  function placePlayerAt(index) {
+    const z = ZONES[clamp(index, 0, ELEVATOR_INDEX)];
+    player.x = zoneCenter(z) - 30;
+    player.dir = 1;
+    player.walk = 0;
+    player.hold = 0;
+    const maxCam = Math.max(0, WORLD_WIDTH - view.w);
+    camera.x = view.w >= WORLD_WIDTH ? (WORLD_WIDTH - view.w) / 2 : clamp(player.x - view.w / 2, 0, maxCam);
+  }
+
+  function closeAllModals() {
+    ui.dialogue.classList.add('hidden');
+    ui.dlgChoices.innerHTML = '';
+    ui.dlgActions.innerHTML = '';
+    ui.ending.classList.add('hidden');
+    ui.daysum.classList.add('hidden');
+    ui.photoModal.classList.add('hidden');
+    ui.storyModal.classList.add('hidden');
+    ui.intro.classList.add('hidden');
+    setPadsVisible(true);
+  }
+
+  /* ---------------- 하루 흐름 ---------------- */
+  function applyDay(index) {
+    state.dayIndex = index;
+    state.day = DAYS[index];
+    state.isCustom = false;
     state.step = 0;
     state.caffeine = false;
     state.phase = 'explore';
     state.displayHour = 9;
     state.hourTarget = 9;
-    state.log = [];
+    state.dayLog = [];
+    state.dayStart = { mental: state.stats.mental, team: state.stats.team, trust: state.stats.trust };
     state.endingId = null;
-    player.x = 250;
-    player.dir = 1;
-    player.walk = 0;
-    camera.x = 0;
+    state.early = null;
     dlg.zoneId = null;
     dlg.stage = 'lines';
     dlg.choice = null;
     dlg.photoChoice = null;
-    ui.dialogue.classList.add('hidden');
-    ui.dlgChoices.innerHTML = '';
-    ui.dlgActions.innerHTML = '';
-    ui.ending.classList.add('hidden');
-    ui.photoModal.classList.add('hidden');
-    ui.intro.classList.add('hidden');
-    setPadsVisible(true);
+    placePlayerAt(0);
+    closeAllModals();
     refreshHud();
     updateProximity();
+    toast('📖 ' + state.day.badge + ' · ' + state.day.weekday + '요일 — ' + state.day.title, 3200);
+  }
+
+  function startNewGame(customDay) {
+    state.stats = { mental: START.mental, team: START.team, trust: START.trust };
+    state.flags = {};
+    state.log = [];
+    clearSave();
+    if (customDay) {
+      state.day = customDay;
+      state.isCustom = true;
+      state.dayIndex = 0;
+      state.step = 0;
+      state.caffeine = false;
+      state.phase = 'explore';
+      state.displayHour = 9;
+      state.hourTarget = 9;
+      state.dayLog = [];
+      state.dayStart = { mental: state.stats.mental, team: state.stats.team, trust: state.stats.trust };
+      state.endingId = null;
+      state.early = null;
+      placePlayerAt(0);
+      closeAllModals();
+      refreshHud();
+      updateProximity();
+      toast('📝 ' + customDay.title, 3200);
+      return;
+    }
+    applyDay(0);
+  }
+
+  function continueGame() {
+    const s = state.pendingSave || readSave();
+    if (!s) { startNewGame(); return; }
+    ui.intro.classList.add('hidden');
+    state.stats = { mental: s.stats.mental, team: s.stats.team, trust: s.stats.trust };
+    state.flags = s.flags || {};
+    state.log = Array.isArray(s.log) ? s.log : [];
+    state.caffeine = !!s.caffeine;
+    applyDay(s.dayIndex);
+    state.step = clamp(s.step | 0, 0, ELEVATOR_INDEX);
+    state.dayLog = state.log.filter((e) => e.day === s.dayIndex + 1);
+    state.dayStart = { mental: state.stats.mental, team: state.stats.team, trust: state.stats.trust };
+    placePlayerAt(state.step);
+    state.hourTarget = ZONES[state.step].hour;
+    state.displayHour = state.hourTarget;
+    refreshHud();
+    updateProximity();
+    toast('💾 이어서 — ' + state.day.badge + ' ' + ZONES[state.step].timeLabel, 2800);
+  }
+
+  function refreshIntro() {
+    state.pendingSave = readSave();
+    const s = state.pendingSave;
+    const startBtn = $('btn-start');
+    const newBtn = $('btn-newgame');
+    const hint = $('intro-hint');
+    if (s) {
+      startBtn.textContent = '이어서 하기 · ' + (s.dayIndex + 1) + '일차';
+      if (hint) hint.textContent = '저장된 진행이 있습니다 — ' + (s.dayIndex + 1) + '일차 ' + ZONES[clamp(s.step | 0, 0, ELEVATOR_INDEX)].timeLabel;
+      if (newBtn) newBtn.classList.remove('hidden');
+    } else {
+      startBtn.textContent = '출근하기 · 1일차 09:00';
+      if (hint) hint.textContent = '사흘 연속 스토리 — 진행은 자동으로 저장됩니다';
+      if (newBtn) newBtn.classList.add('hidden');
+    }
   }
 
   $('btn-start').addEventListener('click', () => {
-    ui.intro.classList.add('hidden');
-    state.phase = 'explore';
-    updateProximity();
-    toast('📖 ' + state.day.title + ' — ' + state.day.subtitle, 3000);
+    if (state.pendingSave) continueGame();
+    else startNewGame();
   });
+
+  if ($('btn-newgame')) {
+    $('btn-newgame').addEventListener('click', () => { clearSave(); startNewGame(); });
+  }
 
   function openStory() {
     state.phase = 'story';
@@ -669,92 +863,207 @@
     if (!day.events) day = C.buildMockDay(text);
 
     ui.storyModal.classList.add('hidden');
-    resetGame(day);
+    const custom = day.isCustom ? day : normalizeDay(day);
+    startNewGame(custom);
     const kw = (day.keywords && day.keywords.length) ? ' · 키워드: ' + day.keywords.join(', ') : '';
-    toast('📖 ' + day.title + kw, 3200);
+    toast('📝 ' + day.title + kw, 3200);
   });
 
   function normalizeDay(raw) {
-    const base = C.DEFAULT_DAY;
+    const base = DAYS[0];
+    const src = (raw && (raw.zones || raw.events)) || {};
     const day = {
       id: 'custom',
-      title: raw.title || raw.day_title || '내 썰로 만든 하루',
-      subtitle: raw.subtitle || raw.summary || (raw.keywords ? '키워드: ' + [].concat(raw.keywords).join(', ') : ''),
-      keywords: [].concat(raw.keywords || []).map((k) => String(k)).filter(Boolean),
-      story: raw.story || '',
-      events: {},
-      elevator: raw.elevator || base.elevator
+      isCustom: true,
+      badge: '썰',
+      weekday: '',
+      title: String((raw && raw.title) || '내 썰로 만든 하루').slice(0, 40),
+      subtitle: (raw && raw.subtitle) || '',
+      keywords: [].concat((raw && raw.keywords) || []).map(String).filter(Boolean),
+      story: (raw && raw.story) || '',
+      intro: (raw && raw.intro) || '',
+      zones: {},
+      elevator: (raw && raw.elevator) || base.elevator
     };
     for (const key of EVENT_KEYS) {
-      const src = (raw.events && raw.events[key]) || base.events[key];
-      const lines = [].concat(src.lines || []).filter((l) => typeof l === 'string' && l.trim()).slice(0, 4);
-      const choices = [].concat(src.choices || []).filter((c) => c && c.label && c.effects).slice(0, 4).map((c) => ({
-        label: String(c.label).slice(0, 60),
-        hint: c.hint || effectsHint(c.effects),
-        effects: {
-          mental: clamp(Number(c.effects.mental) || 0, -30, 30),
-          trust: clamp(Number(c.effects.trust) || 0, -30, 30),
-          work: clamp(Number(c.effects.work) || 0, -30, 30)
-        },
-        resultTitle: c.resultTitle || '',
-        result: c.result || '',
-        photo: !!c.photo,
-        buff: c.buff === 'caffeine' ? 'caffeine' : undefined,
-        requires: c.requires === 'caffeine' ? 'caffeine' : undefined
-      }));
-      if (!lines.length) lines.push(...base.events[key].lines);
-      if (choices.length < 2) choices.push(...base.events[key].choices);
-      if (key === 'pantry' && !choices.some((c) => c.photo)) {
-        choices.push(JSON.parse(JSON.stringify(base.events.pantry.choices[2])));
-      }
-      if (key === 'meeting' && !choices.some((c) => c.requires === 'caffeine')) {
-        choices.push(JSON.parse(JSON.stringify(base.events.meeting.choices[2])));
-      }
-      day.events[key] = { speaker: src.speaker || base.events[key].speaker, lines, choices };
+      const s = src[key] || base.zones[key];
+      const lines = [].concat(s.lines || []).filter((l) => typeof l === 'string' && l.trim()).slice(0, 4);
+      const choices = [].concat(s.choices || [])
+        .filter((c) => c && c.label && c.effects)
+        .slice(0, 3)
+        .map((c) => {
+          const effects = {
+            mental: clamp(Number(c.effects.mental) || 0, -30, 30),
+            team: clamp(Number(c.effects.team) || 0, -30, 30),
+            trust: clamp(Number(c.effects.trust) || 0, -30, 30)
+          };
+          return {
+            label: String(c.label).slice(0, 60),
+            effects: effects,
+            hint: c.hint || C.effHint(effects),
+            resultTitle: c.resultTitle || '',
+            result: c.result || '',
+            photo: !!c.photo,
+            buff: c.buff === 'caffeine' ? 'caffeine' : undefined,
+            req: (c.req === 'caffeine' || c.requires === 'caffeine') ? 'caffeine' : undefined
+          };
+        });
+      const fallback = base.zones[key].choices;
+      for (let i = 0; choices.length < 2 && i < fallback.length; i++) choices.push(fallback[i]);
+      day.zones[key] = {
+        npc: s.npc || base.zones[key].npc || null,
+        speaker: s.speaker || base.zones[key].speaker,
+        lines: lines.length ? lines : base.zones[key].lines,
+        choices: choices
+      };
     }
     return day;
   }
 
-  function effectsHint(e) {
-    const names = { mental: '멘탈', trust: '신뢰', work: '업무' };
-    return ['mental', 'trust', 'work']
-      .filter((k) => Number(e[k]))
-      .map((k) => names[k] + ' ' + (Number(e[k]) > 0 ? '+' : '') + Number(e[k]))
-      .join(' · ');
+  /* ---------------- 하루 결산 (1·2일차 끝) ---------------- */
+  function overnightPreview() {
+    const s = state.stats;
+    const d = { mental: 6, team: 0, trust: 0 };
+    if (s.team >= 65) d.team = 2;
+    else if (s.team <= 35) d.team = -2;
+    if (s.trust >= 70) d.trust = 2;
+    if (s.mental <= 25) d.mental = 2;   // 밤을 새운 몸은 덜 회복된다
+    return d;
   }
 
-  function showEnding() {
-    const e = ENDINGS.find((x) => x.condition(state)) || ENDINGS[ENDINGS.length - 1];
+  function overnightNote() {
+    const d = overnightPreview();
+    const parts = [];
+    if (d.mental) parts.push('멘탈 ' + (d.mental > 0 ? '+' : '') + d.mental);
+    if (d.team) parts.push('팀워크 ' + (d.team > 0 ? '+' : '') + d.team);
+    if (d.trust) parts.push('신뢰 ' + (d.trust > 0 ? '+' : '') + d.trust);
+    return parts.length
+      ? '🌙 밤사이 — ' + parts.join(' · ') + '  (잠은 회복, 팀이 굴러가면 마음도 편해진다)'
+      : '🌙 밤사이 — 변동 없음';
+  }
+
+  function dayComment() {
+    const s = state.stats;
+    const f = state.flags;
+    if (s.mental <= 30) return '몸이 먼저다. 내일 아침엔 커피 한 잔과 5분을 먼저 확보하자.';
+    if (s.team >= 70) return '팀이 굴러가고 있다. 내일은 이 흐름을 유지하는 게 목표다.';
+    if (s.trust >= 75) return '윗선은 만족한다. 다만 그 신뢰가 누구의 저녁을 먹고 쌓였는지 기억하자.';
+    if (f.vagueBanner || f.redoSelf || f.takeOver) return '오늘 산 불을 내일 아침에 끄게 된다. 먼저 기준표부터.';
+    return '나쁘지 않은 하루였다. 내일은 한 명에게 하나씩 더 맡겨보자.';
+  }
+
+  function showDaySummary() {
+    state.phase = 'daysum';
+    setPadsVisible(false);
+    ui.dialogue.classList.add('hidden');
+    const d = state.day;
+    const nx = DAYS[Math.min(state.dayIndex + 1, DAYS.length - 1)];
+    ui.dsBadge.textContent = d.badge + ' · ' + d.weekday + '요일 결산';
+    ui.dsTitle.textContent = d.title;
+    ui.dsSub.textContent = '다음 — ' + nx.badge + ' ' + nx.weekday + '요일 · ' + nx.title;
+    ui.dsLog.innerHTML = state.dayLog.map((l) =>
+      '<div><span class="z">' + l.zone + '</span><span>' + l.label + '</span></div>'
+    ).join('') || '<div><span class="z">기록</span><span>선택 없이 지나온 하루</span></div>';
+
+    const names = { mental: '멘탈', team: '팀워크', trust: '신뢰' };
+    const colors = { mental: '#46d67d', team: '#ffb454', trust: '#5aa9ff' };
+    ui.dsStats.innerHTML = STAT_KEYS.map((k) => {
+      const now = Math.round(state.stats[k]);
+      const diff = now - Math.round(state.dayStart[k]);
+      return '<div class="end-stat"><div class="n">' + names[k] + '</div><div class="v" style="color:' + colors[k] + '">' + now +
+        '<span class="d ' + (diff >= 0 ? 'up' : 'down') + '">' + (diff > 0 ? '+' : '') + diff + '</span></div></div>';
+    }).join('');
+
+    ui.dsNight.textContent = overnightNote();
+    ui.dsComment.textContent = '🧭 ' + dayComment();
+    ui.dsNext.textContent = nx.badge + ' 출근하기 ▶';
+    ui.daysum.classList.remove('hidden');
+    refreshHud();
+  }
+
+  function nextDay() {
+    const d = overnightPreview();
+    for (const k of STAT_KEYS) state.stats[k] = clamp(state.stats[k] + (d[k] || 0), 0, 100);
+    const nextIndex = Math.min(state.dayIndex + 1, DAYS.length - 1);
+    state.dayIndex = nextIndex;          // applyDay가 인덱스를 다시 세팅한다
+    ui.daysum.classList.add('hidden');
+    applyDay(nextIndex);
+    saveGame();
+  }
+
+  if (ui.dsNext) ui.dsNext.addEventListener('click', nextDay);
+
+  /* 엘리베이터에서 하루를 닫는다: 1·2일차는 결산 → 다음 날, 3일차는 엔딩 */
+  function finishDay() {
+    state.phase = 'daysum';
+    ui.dialogue.classList.add('hidden');
+    if (state.isCustom || state.dayIndex >= DAYS.length - 1) {
+      showEnding(false);
+      return;
+    }
+    saveGame();
+    showDaySummary();
+  }
+
+  /* ---------------- 엔딩 ---------------- */
+  function showEnding(isEarly) {
     state.phase = 'ending';
+    let e;
+    if (isEarly && state.early) {
+      e = Object.assign({ id: 'early-' + state.early }, EARLY[state.early]);
+    } else {
+      e = ENDINGS.find((x) => x.condition(snapshot())) || ENDINGS[ENDINGS.length - 1];
+    }
     state.endingId = e.id;
+    clearSave();
+    setPadsVisible(false);
     ui.dialogue.classList.add('hidden');
     ui.ending.classList.remove('hidden');
     ui.ending.querySelector('.card').style.borderColor = e.color;
     ui.endEmoji.textContent = e.emoji;
     ui.endTitle.textContent = e.title;
     ui.endTitle.style.color = e.color;
-    ui.endSub.textContent = '18:00 · ' + state.day.title + (state.caffeine ? ' · ☕ 카페인 방어막 보유' : '');
-    ui.endLines.innerHTML = e.lines.map((l) => '<p>' + l + '</p>').join('');
+    const where = isEarly
+      ? (state.day.badge + ' ' + ZONES[clamp(state.step, 0, ELEVATOR_INDEX)].timeLabel + ' · 하루가 여기서 끊겼다')
+      : (state.isCustom ? '썰 하루의 끝 · 18:30' : '3일차 · 18:40' + (state.caffeine ? ' · ☕ 카페인 방어막 보유' : ''));
+    ui.endSub.textContent = where;
+    // 썰 모드는 하루짜리이므로 '사흘' 문구를 '하루'로 바꿔 보여준다
+    const fit = (t) => state.isCustom ? String(t).replace(/사흘/g, '하루').replace(/3일차/g, '하루') : t;
+    ui.endLines.innerHTML = e.lines.map((l) => '<p>' + fit(l) + '</p>').join('');
 
-    const names = { mental: '멘탈', trust: '신뢰도', work: '업무' };
-    ui.endStats.innerHTML = ['mental', 'trust', 'work'].map((k) =>
-      '<div class="end-stat"><div class="n">' + names[k] + '</div><div class="v" style="color:' +
-      (k === 'mental' ? '#46d67d' : k === 'trust' ? '#5aa9ff' : '#ffb454') + '">' +
-      Math.round(state[k]) + '</div></div>'
+    const names = { mental: '멘탈', team: '팀워크', trust: '신뢰' };
+    const colors = { mental: '#46d67d', team: '#ffb454', trust: '#5aa9ff' };
+    ui.endStats.innerHTML = STAT_KEYS.map((k) =>
+      '<div class="end-stat"><div class="n">' + names[k] + '</div><div class="v" style="color:' + colors[k] + '">' +
+      Math.round(state.stats[k]) + '</div></div>'
     ).join('');
 
-    ui.endLog.innerHTML = state.log.map((l) =>
-      '<div><span class="z">' + l.zone + '</span><span>' + l.label + '</span></div>'
-    ).join('') || '<div><span class="z">기록</span><span>선택 없이 지나온 하루</span></div>';
+    const outcome = C.teamOutcome(state.stats);
+    if (ui.endTeam) {
+      ui.endTeam.innerHTML = '<div class="et-head">👥 팀 결산</div>' +
+        outcome.map((o) => '<div class="et-row">' + o + '</div>').join('');
+    }
 
-    ui.endTip.textContent = '💡 ' + e.tip;
+    const byDay = {};
+    state.log.forEach((l) => { (byDay[l.day] = byDay[l.day] || []).push(l); });
+    const dayKeys = Object.keys(byDay).sort();
+    ui.endLog.innerHTML = dayKeys.map((d) =>
+      '<div class="log-day">' + d + '일차</div>' +
+      byDay[d].map((l) => '<div><span class="z">' + l.zone + '</span><span>' + l.label + '</span></div>').join('')
+    ).join('') || '<div><span class="z">기록</span><span>선택 없이 지나온 사흘</span></div>';
+
+    const sum = $('log-summary');
+    if (sum) sum.textContent = '📋 선택 기록 보기 (' + state.log.length + '건)';
+    const wrap = $('log-wrap');
+    if (wrap) wrap.open = false;
+
+    ui.endTip.textContent = '💡 ' + (state.isCustom ? fit(e.tip) : e.tip);
     refreshHud();
   }
 
   $('btn-ending-retry').addEventListener('click', () => {
-    const day = state.day;
-    resetGame(day);
-    toast('📖 다시, ' + day.title, 2400);
+    ui.ending.classList.add('hidden');
+    startNewGame();
   });
   $('btn-ending-story').addEventListener('click', () => {
     ui.ending.classList.add('hidden');
@@ -882,7 +1191,7 @@
   }
 
   /* ---- 창문 (시간대별 하늘) ---- */
-  const WINDOWS = [40, 470, 900, 1300, 1950, 2520];
+  const WINDOWS = [40, 470, 780, 1050, 1450, 2030, 2480];
 
   function drawWindow(c, wx, camX, idx) {
     const x = wx - camX;
@@ -1299,11 +1608,7 @@
     // 회의실 화분
     drawPlant(c, X(1330), GROUND_Y, 0.8);
 
-    // 팀장님 (유리 뒤)
-    drawPerson(c, X(1588), GROUND_Y, {
-      dir: -1, walk: tNow * 0.9, suit: '#3b4658', suitDark: '#2f3948',
-      skin: '#e8c4a0', hair: '#4b4f57', hairStyle: 'short', scale: 0.98, tie: '#8a2f3f'
-    });
+    // (회의실 인물은 동적 NPC로 그린다 — drawNpc)
 
     // 유리벽
     c.fillStyle = 'rgba(198, 226, 242, 0.20)';
@@ -1371,12 +1676,7 @@
     c.fillStyle = 'rgba(120, 200, 255, 0.5)';
     c.fillRect(X(2162), 426, 20, 4);
 
-    // 임원 (커피 들고, 창가 앞)
-    drawPerson(c, X(2004), GROUND_Y, {
-      dir: -1, walk: tNow * 0.6, suit: '#4a4050', suitDark: '#3b3341',
-      skin: '#e9c7a4', hair: '#5a5a62', hairStyle: 'short', scale: 1.02, tie: '#6a7fa8'
-    });
-    drawMug(c, X(1984), 414, '#f6f6f2');
+    // (복도 인물은 동적 NPC로 그린다 — drawNpc)
   }
 
   function drawElevatorZone(c, camX) {
@@ -1400,17 +1700,17 @@
 
     // 층 표시등
     fillRR(c, X(2480), 104, 62, 26, 3, '#1c2430');
-    c.fillStyle = state.step >= 4 ? '#ffd166' : '#7ce0a0';
+    c.fillStyle = state.step >= ELEVATOR_INDEX ? '#ffd166' : '#7ce0a0';
     c.font = '800 14px "Courier New", monospace';
     c.textAlign = 'center';
-    c.fillText(state.step >= 4 ? '18 ▼' : '12 ▲', X(2511), 122);
+    c.fillText(state.step >= ELEVATOR_INDEX ? '18 ▼' : '12 ▲', X(2511), 122);
     c.textAlign = 'left';
 
     // 버튼 패널
     fillRR(c, X(2378), 288, 28, 58, 3, '#b9c3ce');
     c.fillStyle = '#8e9baa';
     c.beginPath(); c.arc(X(2392), 302, 4, 0, Math.PI * 2); c.fill();
-    c.fillStyle = 'rgba(255, 209, 102, ' + (state.step >= 4 ? 0.95 : 0.4) + ')';
+    c.fillStyle = 'rgba(255, 209, 102, ' + (state.step >= ELEVATOR_INDEX ? 0.95 : 0.4) + ')';
     c.beginPath(); c.arc(X(2392), 328, 4, 0, Math.PI * 2); c.fill();
 
     // 안내 표지
@@ -1542,6 +1842,20 @@
     c.restore();
   }
 
+  /* ---- 팀원 NPC ---- */
+  const NPC_STYLE = {
+    lee:  { suit: '#5f7fb8', suitDark: '#4a69a0', pants: '#33405a', skin: '#f2c9a0', hair: '#3a2f2f', hairStyle: 'long' },
+    kim:  { suit: '#c98fa0', suitDark: '#b5798c', pants: '#4a4a58', skin: '#f6d2b0', hair: '#2b2b33', hairStyle: 'long' },
+    vp:   { suit: '#3b4658', suitDark: '#2f3948', pants: '#2c3340', skin: '#e8c4a0', hair: '#4b4f57', hairStyle: 'short', tie: '#8a2f3f' },
+    park: { suit: '#6d7a8a', suitDark: '#586475', pants: '#2f3644', skin: '#eec7a2', hair: '#232833', hairStyle: 'short', tie: '#3f6f9e' }
+  };
+
+  function drawNpc(c, sx, kind) {
+    const st = NPC_STYLE[kind];
+    if (!st) return;
+    drawPerson(c, sx, GROUND_Y, Object.assign({ dir: -1, walk: tNow * 0.7, scale: 1 }, st));
+  }
+
   /* ---- 구역 표지 / 말풍선 ---- */
   function drawZonePlate(c, z, camX, index) {
     const cx = zoneCenter(z) - camX;
@@ -1637,25 +1951,30 @@
     drawWallClock(ctx, camX);
 
     // 사이사이 화분
-    [620, 1160, 1700, 2560].forEach((px) => {
+    [560, 950, 1520, 2030, 2530, 2940].forEach((px) => {
       if (px - camX > -80 && px - camX < view.w + 80) drawPlant(ctx, px - camX, GROUND_Y, 0.95);
     });
 
-    // 구역
-    const visible = (z) => z.x + z.w + 260 > camX && z.x - 260 < camX + view.w;
-    if (visible(ZONES[0])) drawDeskZone(ctx, camX);
-    if (visible(ZONES[1])) drawPantryZone(ctx, camX);
-    if (visible(ZONES[2])) drawMeetingZone(ctx, camX);
-    if (visible(ZONES[3])) drawHallZone(ctx, camX);
-    if (visible(ZONES[4])) drawElevatorZone(ctx, camX);
+    // 구역 (기존 v2 아트를 새 좌표로 옮려 그린다)
+    const visible = (z) => z.x + z.w + 320 > camX && z.x - 320 < camX + view.w;
+    const ART = {
+      myDesk: drawDeskZone, teamA: drawDeskZone, pantry: drawPantryZone,
+      meeting: drawMeetingZone, teamB: drawHallZone, elevator: drawElevatorZone
+    };
+    ZONES.forEach((z) => {
+      if (!visible(z) || !ART[z.id]) return;
+      ctx.save();
+      ctx.translate(ART_DX[z.id] || 0, 0);
+      ART[z.id](ctx, camX);
+      ctx.restore();
+    });
 
-    // 탕비실 동료
-    if (visible(ZONES[1])) {
-      drawPerson(ctx, 906 - camX, GROUND_Y, {
-        dir: -1, walk: tNow * 0.8, suit: '#5a7396', suitDark: '#46607f',
-        skin: '#f0c9a4', hair: '#2f3440', hairStyle: 'long', scale: 0.98, bag: false
-      });
-    }
+    // 팀원 NPC (구역별로 한 명)
+    ZONES.forEach((z) => {
+      if (!visible(z) || NPC_AT[z.id] === undefined) return;
+      const ev = eventOf(z.id);
+      if (ev && ev.npc) drawNpc(ctx, NPC_AT[z.id] - camX, ev.npc);
+    });
 
     // 구역 표지
     ZONES.forEach((z, i) => { if (visible(z)) drawZonePlate(ctx, z, camX, i); });
@@ -1695,6 +2014,7 @@
     requestAnimationFrame(frame);
   }
 
+  refreshIntro();
   refreshHud();
   updateProximity();
   requestAnimationFrame(frame);
@@ -1706,25 +2026,47 @@
     state,
     player,
     zones: ZONES,
+    days: DAYS,
     view,
     nearZone: () => nearZone(),
     interact,
+    goto(zoneId, thenInteract) {
+      const i = zoneIndex(zoneId);
+      if (i < 0) return false;
+      placePlayerAt(i);
+      if (thenInteract) interact();
+      return true;
+    },
+    eventOf: (id) => eventOf(id),
     snapshot() {
       const n = nearZone();
       return {
         phase: state.phase,
+        dayIndex: state.dayIndex,
+        dayBadge: state.day.badge,
+        dayTitle: state.day.title,
         step: state.step,
         time: ui.time.textContent,
-        stats: { mental: Math.round(state.mental), trust: Math.round(state.trust), work: Math.round(state.work) },
+        stats: {
+          mental: Math.round(state.stats.mental),
+          team: Math.round(state.stats.team),
+          trust: Math.round(state.stats.trust)
+        },
         caffeine: state.caffeine,
+        flags: Object.keys(state.flags).filter((k) => state.flags[k]),
         playerX: Math.round(player.x),
         near: n ? n.zone.id : null,
         dialogueOpen: !ui.dialogue.classList.contains('hidden'),
+        speaker: ui.dlgSpeaker.textContent,
+        text: ui.dlgText.textContent.slice(0, 60),
         choices: [...ui.dlgChoices.querySelectorAll('.choice')].map((b) => ({
           label: b.querySelector('.label').innerText.replace(/\s+/g, ' ').trim(),
           locked: b.disabled
         })),
+        daySumOpen: !ui.daysum.classList.contains('hidden'),
+        endingOpen: !ui.ending.classList.contains('hidden'),
         ending: state.endingId,
+        early: state.early,
         log: state.log.slice(),
         title: state.day.title
       };
