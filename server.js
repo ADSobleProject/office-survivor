@@ -5,144 +5,102 @@ const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta';
+
+/* v7: 브라우저(game.js)와 같은 모델 자동 탐색·폴백.
+   .env의 GEMINI_MODEL이 있으면 그 모델을 1순위로, 404면 ListModels → 후보 순차 재시도. */
+const MODEL_CANDIDATES = [
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash-lite',
+  'gemini-1.5-flash'
+];
+let activeModel = (process.env.GEMINI_MODEL || '').trim(); /* 이번 프로세스에서 성공한 모델(메모리 캐시) */
+
+const MOCK = !GEMINI_API_KEY || GEMINI_API_KEY === 'your_gemini_api_key_here';
 
 // Base64 이미지 업로드를 위해 JSON 용량 제한 확대
 app.use(express.json({ limit: '15mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// 공통 Gemini REST API 호출 헬퍼
-async function callGeminiAPI(payload) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
+class GeminiError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+async function callModel(model, payload) {
+  const url = `${API_ROOT}/models/${model}:generateContent?key=${GEMINI_API_KEY}`;
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`Gemini API Error (${response.status}): ${errText}`);
+    throw new GeminiError(response.status, `Gemini API Error (${response.status}) [${model}]: ${errText.slice(0, 300)}`);
   }
-
   const data = await response.json();
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error('Gemini 응답에서 텍스트를 찾을 수 없습니다.');
+  if (!text) throw new GeminiError(502, 'Gemini 응답에서 텍스트를 찾을 수 없습니다.');
   return JSON.parse(text);
 }
 
-// 1. 회사 에피소드 -> 스테이지 JSON 생성 API
-app.post('/api/generate-stage', async (req, res) => {
-  const { storyText, stageNumber = 1, sourceType = 'real_memory' } = req.body;
-
-  if (!storyText || !storyText.trim()) {
-    return res.status(400).json({ error: '에피소드 텍스트를 입력해주세요.' });
-  }
-
-  // API 키 미설정 시 테스트용 Mock 데이터 반환
-  if (!GEMINI_API_KEY || GEMINI_API_KEY === 'your_gemini_api_key_here') {
-    return res.json({
-      stage_meta: {
-        stage_number: stageNumber,
-        source_type: sourceType,
-        theme_preset: 'office_night_overtime',
-        bgm_preset: '8bit_urgent_boss'
-      },
-      narrative: {
-        stage_title: `[Mock] ${storyText.slice(0, 18)}...`,
-        intro_dialogue: '아니, 내가 말한 건 이런 느낌이 아닌데? 다시 해와.',
-        clear_dialogue_combat: '완벽한 논리 반박으로 상사의 말문을 막았습니다!',
-        clear_dialogue_photo: '현실 인증 완료! 멘탈 방어막이 발동해 칼퇴합니다.'
-      },
-      boss: {
-        name: '무한수정의 화신',
-        sprite_preset: 'boss_suit_glasses',
-        max_hp: 100 + (stageNumber - 1) * 20,
-        patterns: {
-          projectile_texts: ['이거 오늘까지', '느낌 좀 살려봐', '초안이 나은데?', '금방 하잖아'],
-          aoe_warning_text: '갑작스러운 회의 소집',
-          enrage_dialogue: '주말에 잠깐만 확인하면 되겠네!'
-        }
-      },
-      real_life_mission: {
-        title: '카페인 방어막 전개',
-        description: '책상 위 커피/음료 또는 메모지를 찍어 올리면 즉시 클리어됩니다.',
-        validation_criteria: 'A photo of a coffee cup, beverage bottle, or a note/sticky note on a desk or in hand.',
-        skip_reward_bonus: '멘탈 방어력 +10'
-      },
-      next_stage_hypothesis: {
-        predicted_title: '다음날 아침의 "어제 그거 어떻게 됐어?"',
-        predicted_context: '겨우 넘겼지만 다음날 출근하자마자 또 다른 수정안을 요구할 가능성이 높습니다.',
-        trigger_prompt_seed: '지난 업무를 겨우 끝냈더니 다음날 아침 새로운 아이디어를 덧붙여 다시 수정을 요구하는 상황'
-      }
-    });
-  }
-
-  const systemPrompt = `
-너는 직장인의 회사 생활 하소연을 2D 픽셀 액션 보스전 게임 스테이지 JSON으로 변환하는 게임 디자이너다.
-반드시 아래 JSON 스키마 규격을 100% 준수해 한국어(validation_criteria만 영어)로 출력하라.
-
-규칙:
-1. projectile_texts는 4개, 각 12자 이내의 짧고 킹받는 직장인 공감 대사로 작성하라.
-2. real_life_mission은 회사에서 눈치 안 보고 보안 위반 없이 찍을 수 있는 일상 사물(커피, 텀블러, 포스트잇, 키보드, 엘리베이터, 하늘 등)로 설계하라.
-3. next_stage_hypothesis는 이번 에피소드 직후 회사에서 벌어질 법한 현실적인 다음 위기 상황을 예측해 작성하라.
-
-출력 JSON 구조:
-{
-  "stage_meta": {
-    "stage_number": ${stageNumber},
-    "source_type": "${sourceType}",
-    "theme_preset": "office_night_overtime",
-    "bgm_preset": "8bit_urgent_boss"
-  },
-  "narrative": {
-    "stage_title": "스테이지 제목",
-    "intro_dialogue": "보스 등장 대사",
-    "clear_dialogue_combat": "전투 클리어 대사",
-    "clear_dialogue_photo": "현실 사진 인증 클리어 대사"
-  },
-  "boss": {
-    "name": "재치있는 보스 이름",
-    "sprite_preset": "boss_suit_glasses",
-    "max_hp": ${100 + (stageNumber - 1) * 20},
-    "patterns": {
-      "projectile_texts": ["탄막1", "탄막2", "탄막3", "탄막4"],
-      "aoe_warning_text": "장판 공격 경고 문구",
-      "enrage_dialogue": "체력 30% 이하 광폭화 대사"
+/* 키로 실제 쓸 수 있는 generateContent 모델 목록 — game.js와 같은 필터·점수 */
+async function listModels() {
+  const names = [];
+  let pageToken = '';
+  for (let page = 0; page < 3; page++) {
+    const url = `${API_ROOT}/models?pageSize=100&key=${GEMINI_API_KEY}` + (pageToken ? `&pageToken=${pageToken}` : '');
+    const res = await fetch(url);
+    if (!res.ok) break;
+    const data = await res.json();
+    for (const m of data.models || []) {
+      const name = String(m.name || '').replace(/^models\//, '');
+      const methods = m.supportedGenerationMethods || [];
+      if (!methods.includes('generateContent')) continue;
+      if (/embedding|aqa|tts|image|veo|live|audio|robotics|computer-use|learnlm/i.test(name)) continue;
+      names.push(name);
     }
-  },
-  "real_life_mission": {
-    "title": "미션 제목",
-    "description": "유저에게 보여줄 사진 촬영 미션 설명",
-    "validation_criteria": "English visual criteria for Vision AI to verify the photo",
-    "skip_reward_bonus": "멘탈 방어력 +10"
-  },
-  "next_stage_hypothesis": {
-    "predicted_title": "예상되는 다음 스테이지 제목",
-    "predicted_context": "다음 에피소드 요약 설명",
-    "trigger_prompt_seed": "다음 스테이지 생성에 넘길 구체적인 상황 시드"
+    pageToken = data.nextPageToken || '';
+    if (!pageToken) break;
   }
+  const score = (n) => (/flash/.test(n) ? 40 : 0) + (/pro/.test(n) ? 5 : 0)
+    + (/gemini-3/.test(n) ? 25 : /2\.5/.test(n) ? 20 : /2\.0/.test(n) ? 16 : /1\.5/.test(n) ? 10 : 0)
+    - (/lite/.test(n) ? 3 : 0) - (/thinking|exp|preview|latest/.test(n) ? 6 : 0);
+  return names.sort((a, b) => score(b) - score(a)).slice(0, 8);
 }
-`;
 
-  try {
-    const stageJson = await callGeminiAPI({
-      contents: [
-        { role: 'user', parts: [{ text: `${systemPrompt}\n\n[사용자 회사 에피소드]\n${storyText}` }] }
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.8
+/* 404(모델 없음)일 때만 다음 모델로 넘어간다. 401·403·429·5xx는 바로 실패를 돌려준다. */
+async function callGeminiAPI(payload) {
+  const tried = new Set();
+  const attempt = async (model) => {
+    tried.add(model);
+    const result = await callModel(model, payload);
+    activeModel = model;
+    return result;
+  };
+  const tryList = async (models) => {
+    for (const m of models) {
+      if (!m || tried.has(m)) continue;
+      try { return { ok: true, value: await attempt(m) }; } catch (err) {
+        if (err.status !== 404) throw err;
       }
-    });
-    res.json(stageJson);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: '스테이지 생성 중 오류가 발생했습니다.', detail: err.message });
-  }
-});
+    }
+    return { ok: false };
+  };
 
-// 2. 현실 사진 인증 (Gemini Vision API)
+  let r = await tryList([activeModel || MODEL_CANDIDATES[0]]);
+  if (r.ok) return r.value;
+  let listed = [];
+  try { listed = await listModels(); } catch (e) { listed = []; }
+  r = await tryList(listed);
+  if (r.ok) return r.value;
+  r = await tryList(MODEL_CANDIDATES);
+  if (r.ok) return r.value;
+  throw new GeminiError(404, `사용 가능한 Gemini 모델을 찾지 못했습니다 · 시도한 모델 ${tried.size}개`);
+}
+
+// 1. 현실 사진 인증 (Gemini Vision API)
 app.post('/api/verify-photo', async (req, res) => {
   const { imageBase64, mimeType = 'image/jpeg', criteria } = req.body;
 
@@ -151,11 +109,8 @@ app.post('/api/verify-photo', async (req, res) => {
   }
 
   // API 키 미설정 시 테스트용 Mock 통과 처리
-  if (!GEMINI_API_KEY || GEMINI_API_KEY === 'your_gemini_api_key_here') {
-    return res.json({
-      pass: true,
-      comment: '[Mock 모드] 현실 인증 사진 확인 완료! 보스를 즉시 퇴치합니다.'
-    });
+  if (MOCK) {
+    return res.json({ pass: true, comment: '[Mock 모드] 현실 인증 완료! 카페인 방어막 전개.' });
   }
 
   const visionPrompt = `
@@ -191,12 +146,12 @@ ${criteria}
     });
     res.json(result);
   } catch (err) {
-    console.error(err);
+    console.error(err.message);
     res.status(500).json({ pass: false, comment: 'AI 판독 중 오류가 발생했습니다.' });
   }
 });
 
-// 3. 회사 썰 -> 하루 시나리오(5개 구역) 생성 API (팀장 시점 · v4 UI 연동)
+// 2. 회사 썰 -> 하루 시나리오(5개 구역) 생성 API (팀장 시점)
 app.post('/api/generate-day', async (req, res) => {
   const { storyText } = req.body || {};
 
@@ -205,7 +160,7 @@ app.post('/api/generate-day', async (req, res) => {
   }
 
   // 키가 없으면 비워서 돌려준다 → 클라이언트의 썰 엔진(content.js buildMockDay)이 이어받는다
-  if (!GEMINI_API_KEY || GEMINI_API_KEY === 'your_gemini_api_key_here') {
+  if (MOCK) {
     return res.json({ use_client_fallback: true });
   }
 
@@ -226,7 +181,7 @@ app.post('/api/generate-day', async (req, res) => {
 2. 썰의 핵심 인물·사건(팀원·임원·마감·수정·행사·발주 등)이 5개 구역에 자연스럽게 이어져야 한다.
 3. 각 구역 choices는 정확히 3개. 서로 트레이드오프가 있어야 한다(한 스탯만 오르지 않게).
 4. meeting의 3번째 선택지는 req: "caffeine" 히든 선택지로 둔다(카페인 방어막 보유 시에만 열림).
-5. pantry의 2번째 선택지는 photo: true, buff: "caffeine", effects {mental:20, team:2, trust:0} 로 고정한다.
+5. pantry의 2번째 선택지는 photo: true, buff: "caffeine" 으로 둔다(effects는 게임이 고정값으로 덮어쓴다).
 6. effects는 mental/team/trust 세 키, -20 ~ +20 정수. label은 20자 이내.
 7. resultTitle은 14자 이내, result는 현실적이고 유쾌한 한국어 2줄(\\n) 이내.
 8. 회사명·실명·실제 지점명은 쓰지 말고 완전히 일반화한다. 폭력·비하 없이.
@@ -260,14 +215,14 @@ app.post('/api/generate-day', async (req, res) => {
     });
     res.json(day);
   } catch (err) {
-    console.error(err);
+    console.error(err.message);
     res.status(500).json({ error: '하루 시나리오 생성 중 오류가 발생했습니다.', detail: err.message });
   }
 });
 
 app.listen(PORT, () => {
-  const mode = (!GEMINI_API_KEY || GEMINI_API_KEY === 'your_gemini_api_key_here')
+  const mode = MOCK
     ? 'MOCK 모드 (GEMINI_API_KEY 미설정)'
-    : `LIVE 모드 (${GEMINI_MODEL})`;
+    : `LIVE 모드 (1순위 ${activeModel || MODEL_CANDIDATES[0]}, 404 시 자동 폴백)`;
   console.log(`🚀 Office Survivor 서버 실행 중: http://localhost:${PORT} [${mode}]`);
 });
