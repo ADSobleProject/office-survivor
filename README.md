@@ -1,4 +1,4 @@
-# 오피스 서바이버 v5 — 팀장의 사흘
+# 오피스 서바이버 v6 — 팀장의 사흘
 
 외식 프랜차이즈 본사 **마케팅 팀장**의 사흘을 그린 **전투 없는 횡스크롤 사무실 탐험 + 선택지 시뮬레이션** PWA 게임입니다.
 사무실을 좌우로 걸어 다니며 6개 구역의 사건을 만나고, 위(부대표·본사)와 아래(팀원 셋), 외부(매장·인플루언서)
@@ -10,14 +10,19 @@ v4는 여기에 **Web Audio 효과음**, **팀원 3인 실시간 컨디션**, **
 **돌발 카톡·메일 카드**, **엔딩 도감(10종)** 을 더하고 팀워크 밸런스를 다시 잡았습니다.
 
 v5는 **브라우저 직접 Gemini 연동(BYOK)** 입니다. 서버 없이, 폰 브라우저에 본인 Gemini API 키를
-한 번 저장해 두면 「내 썰로 하루」와 「현실 사진 인증」을 진짜 `gemini-2.5-flash`가 처리합니다.
+한 번 저장해 두면 「내 썰로 하루」와 「현실 사진 인증」을 진짜 Gemini가 처리합니다.
 키는 **그 브라우저의 localStorage에만** 남고 코드·저장소·서버로는 가지 않습니다(공개 저장소 배포 전제).
+
+v6은 **Gemini 모델 자동 탐색·폴백**입니다. 모델명을 하나로 고정하지 않고, 키를 저장한 순간
+`gemini-2.5-flash` → `gemini-2.0-flash` → `2.5-flash-lite` → `2.0-flash-lite` → `1.5-flash` 순으로 확인합니다.
+첫 모델이 **404(모델 없음)** 를 돌려주면 `GET /v1beta/models`로 **그 키에서 실제로 쓸 수 있는 모델**을 찾아
+즉시 재시도하고, 성공한 모델명을 `localStorage`에 캐시해 다음부터는 한 번에 성공합니다.
 
 > 등장하는 회사·인물·매장은 모두 가상입니다. 실제 회사명·실명·지점명은 쓰지 않았습니다.
 
 ## 바로 플레이
 
-- GitHub Pages: <https://adsobleproject.github.io/office-survivor/?v=5> (`main` 브랜치 `/docs` 배포)
+- GitHub Pages: <https://adsobleproject.github.io/office-survivor/?v=6> (`main` 브랜치 `/docs` 배포)
 - 로컬: `python3 -m http.server 8000 --directory public` → <http://localhost:8000>
 - **외부 라이브러리·CDN·오디오 파일·AI 서버가 없어도 그대로 동작합니다.**
   (렌더링 Canvas 2D, 효과음 Web Audio 신디사이저, 시나리오는 브라우저 내 썰 엔진)
@@ -75,12 +80,13 @@ v5는 **브라우저 직접 Gemini 연동(BYOK)** 입니다. 서버 없이, 폰 
 | 항목 | 내용 |
 | --- | --- |
 | 키 넣는 곳 | `📝 내 썰로 하루` 모달 **상단** / 인트로·사진 모달의 **🔑 AI 키** 버튼 → 키 모달 |
-| 상태 표시 | `⚡ Gemini AI 활성` ↔ `🎮 자체 조립 모드`, 실패 시 `⚠️ 키 확인 필요` |
-| 저장 위치 | 이 브라우저의 `localStorage['office-survivor.geminiKey']` **한 곳뿐** (마스킹 `AIza••••ABCD`로만 표시) |
+| 상태 표시 | `⚡ Gemini AI 활성 (gemini-2.0-flash)` ↔ `🎮 자체 조립 모드`, 실패 시 `⚠️ 키 확인 필요` |
+| 저장 위치 | 이 브라우저의 `localStorage['office-survivor.geminiKey']` **한 곳뿐** (마스킹 `AIza••••ABCD`로만 표시) · 연결된 모델명은 `localStorage['office-survivor.geminiModel']` |
 | 발급 | [Google AI Studio → Get API key](https://aistudio.google.com/apikey) (무료 등급 있음) |
-| 하루 생성 | `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=…` · `responseMimeType: application/json` · `temperature 0.85` · `server.js`와 같은 v4 5구역 스키마 |
+| 모델 자동 선택 | 저장 직후 작은 확인 호출(`ping`)로 연결을 확인하고, 404면 `GET /v1beta/models`에서 `supportedGenerationMethods`에 `generateContent`가 있는 모델만 골라(flash → 2.5 → 2.0 → 1.5 순) 재시도 · 성공 모델은 키별로 캐시(키를 바꾸면 캐시 삭제) |
+| 하루 생성 | `POST https://generativelanguage.googleapis.com/v1beta/models/{모델}:generateContent?key=…` · `responseMimeType: application/json` · `temperature 0.85` · `server.js`와 같은 v4 5구역 스키마 |
 | 사진 판정 | 업로드 사진을 Canvas로 **최대 1024px JPEG**로 압축해 `inlineData`로 전송, `{ pass, comment }` 판정 (temperature 0.4) |
-| 실패 처리 | 400 잘못된 키 / 403 권한·제한 / 429 할당량 / 네트워크 실패를 짧은 한국어로 안내하고 **자체 조립 모드로 바로 플레이** · 사진은 「자체 판정으로 통과」 버튼 제공 |
+| 실패 처리 | 400 잘못된 키 / 403 권한·제한 / 429 할당량 / 네트워크 실패를 짧은 한국어로 안내하고 **자체 조립 모드로 바로 플레이** · 404는 모델 폴백으로 먼저 해결 시도 |
 | 삭제 | 키 박스의 `삭제` — `localStorage`에서 즉시 제거되고 자체 조립 모드로 복귀 |
 
 - AI 응답이 스키마를 벗어나도 게임이 멈추지 않습니다: 구역·선택지 개수·`elevator`가 빠지면 기본 하루로 보정하고,
@@ -120,7 +126,7 @@ v5는 **브라우저 직접 Gemini 연동(BYOK)** 입니다. 서버 없이, 폰 
 | `public/index.html` | HUD(2줄: 스탯 · 팀 컨디션) · 대화 패널 · 미니액션 · 엔딩 도감 · 일차 결산 · 모달 (모바일 844×390 대응 CSS) |
 | `public/content.js` | 구역 좌표, 1~3일차 시나리오(분기 variants), 엔딩/조기 엔딩, 팀원 컨디션 표, 돌발 카톡, 미니액션 데이터, 썰 엔진 |
 | `public/game.js` | 게임 루프 · 사무실 렌더러 · 신디사이저 · FX(플로팅/흔들림/콘페티) · 이벤트/스탯/팀 컨디션/미니액션/도감/저장 |
-| `public/sw.js` | 서비스워커 (캐시 `office-survivor-v5-tl-20261129`, 문서·스크립트는 네트워크 우선) |
+| `public/sw.js` | 서비스워커 (캐시 `office-survivor-v6-tl-20261129`, 문서·스크립트는 네트워크 우선) |
 | `docs/` | GitHub Pages 배포용 사본 — `public/`과 동일 (`cp -r public/. docs/`) |
 
 ## 검증 (headless Chromium)
@@ -128,6 +134,26 @@ v5는 **브라우저 직접 Gemini 연동(BYOK)** 입니다. 서버 없이, 폰 
 `public/`를 정적 서버로 띄워 모바일 844×390 / 데스크톱 1280×720에서 실제 클릭으로 확인했습니다.
 
 **v5 검증 115항목 전부 통과** (Gemini 연동 75 + AI 하루 완주 5 + 서버 모드 10 + 3일 완주 회귀 10 + 라이브 15) — Gemini 호출은 `page.route`로 가로채 요청 바디와 응답 반영을 확인했습니다.
+
+### v6 모델 폴백 검증 (`tests/gemini-fallback-test.py`, 30항목 전부 통과)
+
+```bash
+python3 -m http.server 8811 --directory docs &
+python3 tests/gemini-fallback-test.py                                  # 로컬(docs/)
+python3 tests/gemini-fallback-test.py 'https://adsobleproject.github.io/office-survivor/?v=6'  # 라이브
+```
+
+Gemini 응답은 `page.route`로 가로채 **① `gemini-2.5-flash`만 404 · ② ListModels 목록에 `gemini-2.0-flash` · ③ `gemini-2.0-flash`는 200** 인 상황을 재현했습니다.
+
+- 정상(첫 모델 200): 요청 1건 · ListModels 호출 0 · 콘솔 에러 0 · `pageerror` 0
+- 404 → `GET /v1beta/models` → `gemini-2.0-flash` 자동 재시도 → 하루 JSON 반영, 성공 모델을 `localStorage['office-survivor.geminiModel']`에 캐시
+- 두 번째 호출: 캐시된 모델로 **1요청**, 404·ListModels 재시도 0
+- 사진 인증(Vision)도 같은 폴백 체인 → `{pass:true}` 반영
+- 키 저장 UI → 확인 호출 → 상태가 `⚡ Gemini AI 활성 (gemini-2.0-flash)` / 노트 `⚡ Gemini AI 연결됨 (gemini-2.0-flash)`로 표시
+- 키를 바꾸면 모델 캐시 삭제, 같은 키로 다시 연결하면 재캐시
+- 썰 모달 `하루 만들기` → 토스트 `⚡ Gemini AI(2.0-flash)가 만든 하루` · 게임에 AI 하루 반영 · 캐시 덕분에 요청 1건
+- 전 모델 404: 기본 후보 5개를 모두 시도한 뒤 짧은 한국어 오류 → **자체 썰 엔진으로 계속 플레이**
+- 전 경로에서 `pageerror` 0건 (의도적으로 주입한 404 응답의 리소스 콘솔 메시지 제외)
 
 - 키 저장/마스킹(`AIza••••ABCD`)/삭제, 형식 오류 거부, 원본 키 DOM 노출 0
 - 하루 생성 요청 바디: 엔드포인트·`key` 인자·`contents`(썰·5구역 스키마)·`responseMimeType`·`temperature 0.85`
@@ -166,6 +192,15 @@ v4 검증(그대로 유지):
 - **버그 수정**: 서버 AI 응답이 `events` 필드 검사 때문에 Mock으로 덮어써지던 문제, 입력 중 스페이스·화살표가 가로채지던 문제
 - 캐시 `office-survivor-v5-tl-20261129`, 제목·매니페스트 v5
 - 배포: <https://adsobleproject.github.io/office-survivor/?v=5> (HTTP 200, 라이브 페이지에서 키 저장·모달·출근하기·JS 에러 0건 확인)
+
+## v5 → v6 변경 요약
+
+- **Gemini 모델 자동 탐색·폴백**: 사용자 키에서 `gemini-2.5-flash`가 404를 돌려주던 문제 수정 — 후보 5개(`2.5-flash` → `2.0-flash` → `2.5-flash-lite` → `2.0-flash-lite` → `1.5-flash`) 순차 시도, 404면 `GET /v1beta/models`로 실제 사용 가능한 모델을 골라 즉시 재시도
+- **모델명 캐시**: 성공한 모델을 `localStorage['office-survivor.geminiModel']`에 키 별로 저장(키가 바뀌면 자동 삭제) → 다음 호출부터 1요청으로 성공
+- **연결 확인**: 키 저장 직후 작은 `ping` 호출로 실제 모델명까지 확인해 `⚡ Gemini AI 활성 (gemini-2.0-flash)`처럼 표시
+- **404 오류 문구**: 폴백이 모두 실패할 때만 `모델을 찾지 못했어요(404)` + 시도 모델 수를 안내
+- 캐시 `office-survivor-v6-tl-20261129`, 제목 v6, `tests/gemini-fallback-test.py` 추가
+- 배포: <https://adsobleproject.github.io/office-survivor/?v=6>
 
 ## GitHub Pages 배포
 
