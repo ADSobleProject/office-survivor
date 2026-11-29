@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>오피스 서바이버 v4 — 팀장의 사흘</title>
+  <title>오피스 서바이버 v5 — 팀장의 사흘</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icons/icon-192.png" />
   <meta name="theme-color" content="#12161f" />
-  <meta name="description" content="외식 프랜차이즈 마케팅 팀장의 사흘 — 위와 아래 사이에서 선택으로 팀을 챙기는 횡스크롤 직장 어드벤처 · 사운드·미니액션·엔딩 도감" />
+  <meta name="description" content="외식 프랜차이즈 마케팅 팀장의 사흘 — 선택으로 팀을 챙기는 횡스크롤 직장 어드벤처 · 내 Gemini API 키로 실제 AI가 만드는 썰 하루 · 사운드·미니액션·엔딩 도감" />
   <style>
     :root {
       --bg: #10141c;
@@ -326,8 +326,48 @@
       padding: 4px 9px; border-radius: 99px;
     }
     .chip:active { background: rgba(124, 196, 255, 0.18); }
-    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 4px; }
     .status { margin-top: 10px; font-size: 11.5px; font-weight: 700; color: #ffd76a; min-height: 16px; line-height: 1.45; }
+
+    /* ---------------- Gemini API 키 (브라우저 직접 연동 · BYOK) ---------------- */
+    .key-slot { margin: 0 0 10px; }
+    .key-box {
+      background: rgba(124, 196, 255, 0.06); border: 1px solid rgba(124, 196, 255, 0.26);
+      border-radius: 10px; padding: 8px 10px;
+    }
+    .key-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .key-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; font-weight: 900; color: #dbe7f7; }
+    .key-mode {
+      font-size: 9.5px; font-weight: 900; padding: 1px 7px; border-radius: 99px; white-space: nowrap;
+      color: #9aa8bd; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+    .key-mode.on { color: #08111c; background: #7df3ae; border-color: #7df3ae; }
+    .key-mode.err { color: #ff9db3; background: rgba(255, 107, 138, 0.16); border-color: rgba(255, 107, 138, 0.55); }
+    .key-link { flex: 0 0 auto; font-size: 10px; font-weight: 800; color: #9ecbff; text-decoration: none; white-space: nowrap; }
+    .key-link:active { opacity: 0.65; }
+    .key-row { display: flex; gap: 6px; margin-top: 6px; }
+    .key-input {
+      flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 9px; border-radius: 8px;
+      background: #0b111c; border: 1px solid rgba(255, 255, 255, 0.2); color: #eaf2ff;
+      font: inherit; font-size: 11.5px; letter-spacing: 0.3px;
+      user-select: text; -webkit-user-select: text;
+    }
+    .key-input:focus { outline: none; border-color: rgba(124, 196, 255, 0.7); }
+    .key-input::placeholder { color: #6f7f96; }
+    .btn.tiny { font-size: 10.5px; padding: 5px 10px; border-radius: 8px; box-shadow: none; }
+    .btn.tiny:active { transform: translateY(1px); }
+    .key-note { margin-top: 6px; font-size: 10px; font-weight: 700; color: #8fa3bd; line-height: 1.45; word-break: break-all; }
+    .key-note.ok { color: #7df3ae; }
+    .key-note.warn { color: #ff9db3; }
+    .linkish {
+      font: inherit; font-size: 10px; font-weight: 900; color: #9ecbff; cursor: pointer;
+      background: none; border: none; padding: 0; text-decoration: underline;
+    }
+    #key-modal { z-index: 70; }
+    .photo-ai {
+      font-size: 10.5px; font-weight: 800; color: #9ecbff; background: rgba(124, 196, 255, 0.08);
+      border: 1px solid rgba(124, 196, 255, 0.25); border-radius: 8px; padding: 5px 9px; margin: 0 0 8px;
+    }
 
     /* 현실 인증 */
     .photo-frame {
@@ -437,6 +477,10 @@
       .choice .label { font-size: 11px; }
       .choice .hint { font-size: 9px; }
       .btn { font-size: 11px; padding: 6px 12px; }
+      .key-box { padding: 6px 8px; }
+      .key-input { height: 26px; font-size: 11px; }
+      .btn.tiny { font-size: 10px; padding: 4px 8px; }
+      .photo-ai { font-size: 9.5px; padding: 4px 7px; }
       .card { padding: 15px; }
       .card h2 { font-size: 17px; }
       .card p { font-size: 11.5px; }
@@ -561,7 +605,7 @@
   <!-- 인트로 -->
   <div class="overlay" id="intro">
     <div class="card">
-      <div class="logo">OFFICE SURVIVOR · V4</div>
+      <div class="logo">OFFICE SURVIVOR · V5</div>
       <h2>이번엔 챙기는 쪽입니다.<br />팀장의 사흘을 넘겨 보세요.</h2>
       <p>외식 프랜차이즈 본사 마케팅 팀장. 위에서는 숫자를 재촉하고, 아래에서는 팀원 셋이 기다립니다.
         배분하고, 수습하고, 보고하는 사흘의 선택이 마지막 엔딩을 정합니다.</p>
@@ -572,6 +616,7 @@
         <div><b>🔊 / 🏆</b> 효과음 토글 · 엔딩 도감 <b>10종</b> 수집</div>
       </div>
       <div class="modal-actions">
+        <button class="btn ghost" id="btn-intro-key" data-open-key="1">🔑 AI 키</button>
         <button class="btn ghost" id="btn-intro-sound">🔊 효과음</button>
         <button class="btn ghost" id="btn-intro-col">🏆 엔딩 도감 <span id="intro-col-count">(0/10)</span></button>
         <button class="btn ghost hidden" id="btn-newgame">처음부터</button>
@@ -581,11 +626,26 @@
     </div>
   </div>
 
+  <!-- Gemini API 키 (인트로 · 사진 인증에서 진입) -->
+  <div class="overlay hidden" id="key-modal">
+    <div class="card">
+      <h3>🔑 Gemini AI 키</h3>
+      <p>키를 넣으면「내 썰로 하루」와「현실 사진 인증」을 진짜 Gemini(<b>gemini-2.5-flash</b>)가 처리합니다.
+        키는 <b>이 브라우저(localStorage)에만</b> 저장되고 서버·저장소로는 전혀 보내지 않습니다.</p>
+      <div class="key-slot" data-key-slot="modal"></div>
+      <p class="muted">발급: Google AI Studio의 <b>Get API key</b> (무료 등급 있음). 회사 공용 PC·남의 기기에는 넣지 마세요.</p>
+      <div class="modal-actions">
+        <button class="btn ghost" id="btn-key-close">닫기</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 내 썰로 하루 만들기 -->
   <div class="overlay hidden" id="story-modal">
     <div class="card">
       <h3>📝 내 썰로 하루 만들기</h3>
-      <p>회사에서 있었던 일을 적으면, 그 상황이 오늘 하루 4개 이벤트로 재구성됩니다.</p>
+      <div class="key-slot" data-key-slot="story"></div>
+      <p>회사에서 있었던 일을 적으면, 그 상황이 오늘 하루 5개 구역의 사건으로 재구성됩니다.</p>
       <textarea id="story-text" placeholder="예: 금요일 5시에 팀장님이 '느낌이 안 산다'며 처음부터 다시 잡자고 했다. 옆자리 동료는 이미 퇴근했고 메신저엔 42개가 쌓였다."></textarea>
       <div class="chips" id="story-chips">
         <button class="chip" data-sample="금요일 5시에 팀장님이 '느낌이 안 산다'며 처음부터 다시 잡자고 했다. 옆자리 동료는 이미 퇴근했고 메신저엔 42개가 쌓였다.">무한 수정 썰</button>
@@ -607,11 +667,13 @@
       <p id="photo-desc">지금 손에 든 컵이나 음료를 찍어 올리면 <b>카페인 방어막</b>이 전개됩니다.
         멘탈 +25, 그리고 오후 회의실에서 히든 선택지가 열립니다.</p>
       <div class="photo-frame" id="photo-preview">☕</div>
+      <div class="photo-ai" id="photo-ai">🎮 자체 판정(Mock)</div>
       <p class="photo-note">사내 보안: 모니터 화면 · 사원증 · 문서는 찍지 마세요. 컵이나 음료만.</p>
       <input type="file" id="camera-input" accept="image/*" capture="environment" hidden />
       <div class="modal-actions">
         <button class="btn ghost" id="btn-photo-close">그냥 돌아가기</button>
         <button class="btn primary" id="btn-photo-shot">사진 찍기 / 선택</button>
+        <button class="btn ghost hidden" id="btn-photo-mock">자체 판정으로 통과</button>
       </div>
       <div class="status" id="photo-status"></div>
     </div>

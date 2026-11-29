@@ -635,20 +635,33 @@
 
   window.addEventListener('keydown', (e) => {
     const k = e.key;
+    const el = e.target;
+    const typing = !!(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable));
+    /* 키 입력·썰 입력 중에는 게임 키를 가로채지 않는다 (스페이스·화살표 포함) */
+    if (typing) {
+      if (k === 'Escape') {
+        if (!$('key-modal').classList.contains('hidden')) closeKeyModal();
+        else if (!ui.storyModal.classList.contains('hidden')) closeStory();
+      }
+      return;
+    }
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'Spacebar'].includes(k)) e.preventDefault();
 
     // 모달이 떠 있으면 게임 입력을 막는다 (사진 인증 중 Space로 대화가 넘어가는 사고 방지)
     const modalOpen = !ui.photoModal.classList.contains('hidden') ||
       !ui.storyModal.classList.contains('hidden') ||
+      !$('key-modal').classList.contains('hidden') ||
       !ui.ending.classList.contains('hidden') ||
       !ui.intro.classList.contains('hidden') ||
       mini.open ||
       (ui.collection && !ui.collection.classList.contains('hidden'));
     if (modalOpen) {
       if (k === 'Escape') {
-        if (!ui.storyModal.classList.contains('hidden')) closeStory();
-        if (!ui.photoModal.classList.contains('hidden')) closePhoto(true);
-        if (ui.collection && !ui.collection.classList.contains('hidden')) closeCollection();
+        /* 가장 위에 뜬 창 하나만 닫는다 (키 모달 → 썰 → 도감 → 사진) */
+        if (!$('key-modal').classList.contains('hidden')) closeKeyModal();
+        else if (!ui.storyModal.classList.contains('hidden')) closeStory();
+        else if (ui.collection && !ui.collection.classList.contains('hidden')) closeCollection();
+        else if (!ui.photoModal.classList.contains('hidden')) closePhoto(true);
       }
       return;
     }
@@ -1278,6 +1291,364 @@
   if ($('btn-col-close')) $('btn-col-close').addEventListener('click', closeCollection);
 
   /* ==========================================================================
+   * 6-9. Gemini API 키 · 브라우저 직접 호출 (BYOK)
+   *   - 사용자가 AI Studio에서 받은 키를 이 브라우저(localStorage)에만 둔다.
+   *   - 코드·저장소·서버에는 키가 없다 (공개 GitHub Pages 배포 전제).
+   *   - 키가 없거나 호출이 실패하면 기존 브라우저 썰 엔진(Mock)으로 그대로 플레이.
+   *   - 프롬프트는 server.js의 /api/generate-day · /api/verify-photo와 같은 v4 스키마.
+   * ========================================================================*/
+  const GEMINI = (function () {
+    const KEY_STORE = 'office-survivor.geminiKey';
+    const MODEL = 'gemini-2.5-flash';
+    const BASE = 'https://generativelanguage.googleapis.com/v1beta/models/' + MODEL + ':generateContent';
+
+    /* server.js /api/generate-day 프롬프트 (v4 5구역 + elevator 스키마) */
+    const DAY_PROMPT = `
+너는 직장인의 회사 하소연을 '팀장의 하루' 게임 데이터로 바꾸는 게임 디자이너다.
+사용자는 외식 프랜차이즈 본사 마케팅 팀장이다. 위(부대표·본사)와 아래(팀원 셋), 외부(매장·인플루언서) 사이에서 선택한다.
+전투는 없고, 선택으로 멘탈(내 컨디션)·팀워크(팀원 사기)·신뢰(윗선 신뢰)가 바뀐다.
+
+[구역]
+- myDesk (09:00 내 자리): 출근 직후 메시지·우선순위, 팀 일 배분
+- teamA  (10:30 팀원 자리 A): 주니어 팀원에게 기준을 주고 맡길지, 내가 떠안을지
+- pantry  (12:10 탕비실): 신입 팀원 케어와 5분의 여유 + 커피
+- meeting (14:00 회의실): 부대표·본사의 수치 압박과 1장 보고
+- teamB   (16:40 복도·자판기): 경력 팀원과 현장 변수(일정 변경·발주 마감) 수습
+
+[규칙]
+1. myDesk의 첫 대사에는 사용자 썰의 구체적인 상황을 넣어라.
+2. 썰의 핵심 인물·사건(팀원·임원·마감·수정·행사·발주 등)이 5개 구역에 자연스럽게 이어져야 한다.
+3. 각 구역 choices는 정확히 3개. 서로 트레이드오프가 있어야 한다(한 스탯만 오르지 않게).
+4. meeting의 3번째 선택지는 req: "caffeine" 히든 선택지로 둔다(카페인 방어막 보유 시에만 열림).
+5. pantry의 2번째 선택지는 photo: true, buff: "caffeine", effects {mental:20, team:2, trust:0} 로 고정한다.
+6. effects는 mental/team/trust 세 키, -20 ~ +20 정수. label은 20자 이내.
+7. resultTitle은 14자 이내, result는 현실적이고 유쾌한 한국어 2줄(\\n) 이내.
+8. 회사명·실명·실제 지점명은 쓰지 말고 완전히 일반화한다. 폭력·비하 없이.
+
+[출력 JSON]
+{
+  "title": "하루 제목",
+  "subtitle": "한 줄 요약",
+  "keywords": ["반영한 키워드"],
+  "zones": {
+    "myDesk": { "speaker": "09:02 · 내 자리", "lines": ["...", "..."], "choices": [
+      { "label": "...", "effects": { "mental": 2, "team": 7, "trust": 3 }, "resultTitle": "...", "result": "..." } ] },
+    "teamA": { "speaker": "10:31 · 팀원 자리 A", "lines": ["..."], "choices": [ ... ] },
+    "pantry": { "speaker": "12:10 · 탕비실", "lines": ["..."], "choices": [ ... ] },
+    "meeting": { "speaker": "14:03 · 회의실", "lines": ["..."], "choices": [ ... ] },
+    "teamB": { "speaker": "16:42 · 복도", "lines": ["..."], "choices": [ ... ] }
+  },
+  "elevator": { "speaker": "18:30 · 엘리베이터 앞", "lines": ["..."] }
+}
+`;
+
+    /* server.js /api/verify-photo 프롬프트 ({{CRITERIA}} 자리에 미션 조건) */
+    const PHOTO_PROMPT = `
+너는 직장인 멘탈 케어 게임의 유쾌한 심판관이다.
+사용자가 올린 사진이 아래 미션 조건에 부합하는지 판정하고, 반드시 JSON 형식으로만 답하라.
+지나치게 까다롭게 굴지 말고, 직장인의 현실 인증 노력이 보이면 관대하게 통과(true)시켜라.
+
+[미션 조건]
+{{CRITERIA}}
+
+출력 JSON 구조:
+{
+  "pass": true 또는 false,
+  "comment": "한국어로 된 재치 있는 한 줄 판정 코멘트 (30자 이내)"
+}
+`;
+
+    function readKey() {
+      try { return String(localStorage.getItem(KEY_STORE) || '').trim(); } catch (e) { return ''; }
+    }
+    function saveKey(k) {
+      try { localStorage.setItem(KEY_STORE, k); return true; } catch (e) { return false; }
+    }
+    function clearKey() {
+      try { localStorage.removeItem(KEY_STORE); return true; } catch (e) { return false; }
+    }
+    function hasKey() { return !!readKey(); }
+    function looksValid(k) { return /^AIza[0-9A-Za-z_\-]{20,}$/.test(String(k || '').trim()); }
+    function mask(k) {
+      k = String(k || '');
+      if (!k) return '';
+      return k.length > 10 ? k.slice(0, 4) + '••••' + k.slice(-4) : '••••';
+    }
+
+    /* 사용자에게 보여줄 짧은 실패 이유 */
+    function explain(status, body) {
+      const msg = (body && body.error && body.error.message) || '';
+      if (status === 400 && /api key not valid|api_key_invalid|invalid api key/i.test(msg)) return 'API 키가 유효하지 않아요';
+      if (status === 400) return '요청이 거부됐어요(400)';
+      if (status === 401 || status === 403) return '키 권한·제한을 확인해 주세요(' + status + ')';
+      if (status === 404) return '모델을 찾지 못했어요(404)';
+      if (status === 429) return '무료 할당량을 다 썼어요(429)';
+      if (status >= 500) return 'Gemini 서버 일시 오류(' + status + ')';
+      return 'Gemini 호출 실패(' + status + ')';
+    }
+
+    /* 응답이 ```json 울타리로 감싸여 와도 읽도록 */
+    function parseJson(text) {
+      let t = String(text || '').trim();
+      t = t.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      try { return JSON.parse(t); } catch (e) { /* 아래에서 한 번 더 */ }
+      const a = t.indexOf('{'), b = t.lastIndexOf('}');
+      if (a >= 0 && b > a) {
+        try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { /* 포기 */ }
+      }
+      return null;
+    }
+
+    /* 실제 REST 호출 — 키는 URL 쿼리로만 쓰고 어디에도 남기지 않는다 */
+    async function request(key, payload) {
+      const url = BASE + '?key=' + encodeURIComponent(key);
+      let res;
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      } catch (e) {
+        return { ok: false, code: 'network', error: '네트워크 연결에 실패했어요' };
+      }
+      let text = '';
+      try { text = await res.text(); } catch (e) { /* 본문 없음 */ }
+      let body = null;
+      try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
+      if (!res.ok) {
+        return { ok: false, code: 'http-' + res.status, status: res.status, error: explain(res.status, body), raw: text.slice(0, 200) };
+      }
+      const block = body && body.promptFeedback && body.promptFeedback.blockReason;
+      if (block) return { ok: false, code: 'blocked', error: '요청이 안전 정책으로 차단됐어요(' + block + ')' };
+      const cand = (body && body.candidates && body.candidates[0]) || null;
+      const parts = (cand && cand.content && cand.content.parts) || [];
+      const out = parts.map((p) => (p && p.text) || '').join('');
+      if (!out) {
+        const fr = cand && cand.finishReason;
+        if (fr === 'MAX_TOKENS') return { ok: false, code: 'truncated', error: '응답이 길어 잘렸어요 — 썰을 조금 짧게' };
+        if (fr === 'SAFETY') return { ok: false, code: 'safety', error: '안전 필터에 걸렸어요' };
+        return { ok: false, code: 'empty', error: 'AI가 빈 응답을 보냈어요' };
+      }
+      return { ok: true, text: out };
+    }
+
+    async function generateDay(storyText) {
+      const key = readKey();
+      if (!key) return { ok: false, code: 'no-key', error: '키가 없어요' };
+      const r = await request(key, {
+        contents: [{ role: 'user', parts: [{ text: DAY_PROMPT + '\n\n[사용자 회사 썰]\n' + String(storyText).slice(0, 2000) }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.85 }
+      });
+      if (!r.ok) return r;
+      const data = parseJson(r.text);
+      if (!data || typeof data !== 'object') return { ok: false, code: 'parse', error: 'AI 응답을 JSON으로 읽지 못했어요' };
+      return { ok: true, data: data };
+    }
+
+    async function verifyPhoto(base64, mimeType, criteria) {
+      const key = readKey();
+      if (!key) return { ok: false, code: 'no-key', error: '키가 없어요' };
+      const r = await request(key, {
+        contents: [{
+          role: 'user',
+          parts: [
+            { text: PHOTO_PROMPT.replace('{{CRITERIA}}', criteria || '') },
+            { inlineData: { mimeType: mimeType || 'image/jpeg', data: base64 } }
+          ]
+        }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.4 }
+      });
+      if (!r.ok) return r;
+      const data = parseJson(r.text);
+      if (!data || typeof data.pass !== 'boolean') return { ok: false, code: 'parse', error: 'AI 판정을 읽지 못했어요' };
+      return { ok: true, data: { pass: !!data.pass, comment: String(data.comment || '').slice(0, 60) } };
+    }
+
+    return {
+      KEY_STORE: KEY_STORE,
+      MODEL: MODEL,
+      BASE: BASE,
+      DAY_PROMPT: DAY_PROMPT,
+      PHOTO_PROMPT: PHOTO_PROMPT,
+      getKey: readKey,
+      save: saveKey,
+      clear: clearKey,
+      hasKey: hasKey,
+      looksValid: looksValid,
+      mask: mask,
+      generateDay: generateDay,
+      verifyPhoto: verifyPhoto
+    };
+  })();
+
+  /* ---------------- 키 UI (썰 모달 상단 · 인트로/사진 모달의 🔑 모달) ---------------- */
+  let keyErrorMsg = '';
+
+  function keyBoxHtml() {
+    return '<div class="key-box">' +
+      '<div class="key-head">' +
+        '<span class="key-title">🔑 Gemini AI 키 <span class="key-mode" data-key-status>🎮 자체 조립 모드</span></span>' +
+        '<a class="key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">키 발급 ↗</a>' +
+      '</div>' +
+      '<div class="key-row">' +
+        '<input class="key-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" ' +
+          'placeholder="AIza... 키 붙여넣기" aria-label="Gemini API 키" />' +
+        '<button type="button" class="btn tiny" data-key-act="save">저장</button>' +
+        '<button type="button" class="btn tiny ghost" data-key-act="clear">삭제</button>' +
+      '</div>' +
+      '<div class="key-note" data-key-note>키 없이도 플레이됩니다 — 자체 썰 엔진이 하루를 만듭니다.</div>' +
+    '</div>';
+  }
+
+  function initKeyUI() {
+    document.querySelectorAll('[data-key-slot]').forEach((el) => { el.innerHTML = keyBoxHtml(); });
+
+    document.addEventListener('click', (e) => {
+      const open = e.target && e.target.closest ? e.target.closest('[data-open-key]') : null;
+      if (open) { openKeyModal(); return; }
+      const act = e.target && e.target.closest ? e.target.closest('[data-key-act]') : null;
+      if (act) { handleKeyAction(act.getAttribute('data-key-act'), act.closest('.key-box')); }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const t = e.target;
+      if (t && t.classList && t.classList.contains('key-input')) {
+        e.preventDefault();
+        handleKeyAction('save', t.closest('.key-box'));
+      }
+    });
+
+    $('btn-key-close').addEventListener('click', closeKeyModal);
+    refreshKeyUI();
+  }
+
+  function openKeyModal() {
+    const m = $('key-modal');
+    if (m) m.classList.remove('hidden');
+  }
+  function closeKeyModal() {
+    const m = $('key-modal');
+    if (m) m.classList.add('hidden');
+  }
+
+  function setKeyNote(box, text, cls) {
+    if (!box) return;
+    const note = box.querySelector('[data-key-note]');
+    if (!note) return;
+    note.classList.remove('ok', 'warn');
+    if (cls) note.classList.add(cls);
+    note.textContent = text;
+  }
+
+  function handleKeyAction(act, box) {
+    if (!box) return;
+    if (act === 'save') {
+      const input = box.querySelector('.key-input');
+      const k = (input && input.value ? input.value : '').trim();
+      if (!k) { setKeyNote(box, '키를 붙여넣어 주세요. (없으면 🎮 자체 조립 모드로 플레이)', 'warn'); return; }
+      if (!GEMINI.looksValid(k)) { setKeyNote(box, 'Google AI Studio에서 복사한 키(AIza로 시작, 30자 이상)를 붙여넣어 주세요.', 'warn'); return; }
+      if (!GEMINI.save(k)) { setKeyNote(box, '이 브라우저에서는 저장이 막혀 있어요(시크릿 모드 등).', 'warn'); return; }
+      if (input) input.value = '';
+      keyErrorMsg = '';
+      refreshKeyUI('저장됨 · ' + GEMINI.mask(k) + ' · ⚡ Gemini AI가 하루와 사진 판정을 맡습니다');
+      toast('⚡ Gemini AI 연결 — 키는 이 브라우저에만 저장됩니다', 2600);
+      return;
+    }
+    if (act === 'clear') {
+      GEMINI.clear();
+      keyErrorMsg = '';
+      const input = box.querySelector('.key-input');
+      if (input) input.value = '';
+      refreshKeyUI('키를 지웠습니다 — 🎮 자체 조립 모드로 플레이합니다');
+      toast('🔑 키 삭제 — 자체 조립 모드', 2000);
+    }
+  }
+
+  function markKeyError(text) {
+    keyErrorMsg = text || 'AI 호출 실패';
+    refreshKeyUI();
+  }
+  function clearKeyError() {
+    if (!keyErrorMsg) return;
+    keyErrorMsg = '';
+    refreshKeyUI();
+  }
+
+  function refreshKeyUI(overrideNote) {
+    const on = GEMINI.hasKey();
+    const masked = GEMINI.mask(GEMINI.getKey());
+    const err = on && !!keyErrorMsg;
+
+    document.querySelectorAll('[data-key-status]').forEach((el) => {
+      el.classList.toggle('on', on && !err);
+      el.classList.toggle('err', err);
+      el.textContent = !on ? '🎮 자체 조립 모드' : (err ? '⚠️ 키 확인 필요' : '⚡ Gemini AI 활성');
+    });
+    document.querySelectorAll('[data-key-note]').forEach((el) => {
+      el.classList.remove('ok', 'warn');
+      if (overrideNote) {
+        el.textContent = overrideNote;
+        el.classList.add(on ? 'ok' : 'warn');
+      } else if (err) {
+        el.textContent = '⚠️ ' + keyErrorMsg + ' · 키를 다시 저장하거나 자체 조립 모드로 플레이하세요';
+        el.classList.add('warn');
+      } else if (on) {
+        el.textContent = '저장됨 · ' + masked + ' · 이 브라우저(localStorage)에만 보관 · 서버로 보내지 않습니다';
+        el.classList.add('ok');
+      } else {
+        el.textContent = '키 없이도 플레이됩니다 — 자체 썰 엔진이 하루를 만듭니다.';
+      }
+    });
+
+    const introBtn = $('btn-intro-key');
+    if (introBtn) introBtn.textContent = on && !err ? '🔑 AI 키 ⚡' : '🔑 AI 키';
+
+    const photoAi = $('photo-ai');
+    if (photoAi) {
+      photoAi.innerHTML = on
+        ? '⚡ Gemini Vision 판정 켜짐 · <button type="button" class="linkish" data-open-key="1">키 변경</button>'
+        : '🎮 자체 판정(Mock) · 사진은 무조건 통과 · <button type="button" class="linkish" data-open-key="1">🔑 AI 키 넣기</button>';
+    }
+  }
+
+  /* 사진을 최대 maxSide px JPEG로 줄여 Vision 전송량을 낮춘다 */
+  function shrinkPhoto(file, maxSide) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const sw = img.naturalWidth || img.width || 1;
+          const sh = img.naturalHeight || img.height || 1;
+          const r = Math.min(1, maxSide / Math.max(sw, sh));
+          const w = Math.max(1, Math.round(sw * r));
+          const h = Math.max(1, Math.round(sh * r));
+          const cv = document.createElement('canvas');
+          cv.width = w; cv.height = h;
+          const cx = cv.getContext('2d');
+          cx.fillStyle = '#ffffff';
+          cx.fillRect(0, 0, w, h);
+          cx.drawImage(img, 0, 0, w, h);
+          const dataUrl = cv.toDataURL('image/jpeg', 0.85);
+          const base64 = String(dataUrl).split(',')[1] || '';
+          resolve({ base64: base64, mimeType: 'image/jpeg', width: w, height: h, bytes: Math.round(base64.length * 0.75) });
+        } catch (err) {
+          reject(err);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('사진을 읽지 못했어요. 다른 사진으로 시도해 주세요.'));
+      };
+      img.src = url;
+    });
+  }
+
+  /* ==========================================================================
    * 7. 현실 인증 (카페인 방어막)
    * ========================================================================*/
   /* 정적 호스팅(GitHub Pages 등)에서는 /api 가 없으므로 POST를 시도하지 않는다
@@ -1320,6 +1691,8 @@
     });
   }
 
+  const PHOTO_CRITERIA = 'A photo of a coffee cup, beverage can, tumbler or bottle held in hand or on a desk. Not a screen, ID card or document.';
+
   function openPhoto(ch) {
     dlg.photoChoice = ch;
     state.phase = 'photo';
@@ -1327,12 +1700,17 @@
     ui.photoPreview.innerHTML = '☕';
     $('photo-desc').innerHTML = '지금 손에 든 컵이나 음료를 찍어 올리면 <b>카페인 방어막</b>이 전개됩니다.\n' +
       '멘탈 +25, 그리고 오후 회의실에서 히든 선택지가 열립니다.';
+    $('btn-photo-mock').classList.add('hidden');
+    $('btn-photo-shot').disabled = false;
+    refreshKeyUI();
     ui.photoModal.classList.remove('hidden');
     ui.cameraInput.value = '';
   }
 
   function closePhoto(cancelled) {
     ui.photoModal.classList.add('hidden');
+    $('btn-photo-mock').classList.add('hidden');
+    $('btn-photo-shot').disabled = false;
     if (state.phase === 'photo') {
       state.phase = 'dialogue';
       if (cancelled || !dlg.choice) {
@@ -1345,37 +1723,83 @@
   $('btn-photo-close').addEventListener('click', () => closePhoto(true));
   $('btn-photo-shot').addEventListener('click', () => ui.cameraInput.click());
 
+  function applyPhotoPass(file, comment) {
+    if (file) ui.photoPreview.innerHTML = '<img alt="인증 사진" src="' + URL.createObjectURL(file) + '">';
+    ui.photoStatus.textContent = '✅ 인증 성공! ' + (comment || '');
+    $('btn-photo-mock').classList.add('hidden');
+    $('btn-photo-shot').disabled = false;
+    setTimeout(() => {
+      ui.photoModal.classList.add('hidden');
+      state.phase = 'dialogue';
+      resetStepForPhoto();
+      applyChoice(dlg.photoChoice);
+      toast('☕ 카페인 방어막 전개 — 회의실 히든 선택지 해금', 2600);
+    }, 700);
+  }
+
+  /* AI 판정이 막혔을 때 사용자가 직접 고르는 자체 판정 통과 */
+  $('btn-photo-mock').addEventListener('click', () => {
+    applyPhotoPass(null, '[자체 판정] 컵 사진 확인 — 방어막 전개!');
+  });
+
   ui.cameraInput.addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
+    $('btn-photo-shot').disabled = true;
+    $('btn-photo-mock').classList.add('hidden');
     ui.photoStatus.textContent = 'AI가 현실 인증 사진을 판독하는 중...';
-    try {
-      const { base64, mimeType } = await fileToBase64(file);
-      const res = await postApi('/api/verify-photo', {
-        imageBase64: base64,
-        mimeType,
-        criteria: 'A photo of a coffee cup, beverage can, tumbler or bottle held in hand or on a desk. Not a screen, ID card or document.'
-      });
-      if (res.error) throw new Error(res.error);
-      const result = res.offline ? { pass: true, comment: '[Mock] 브라우저 데모 인증 완료!' } : res.data;
+    let result = null;
+    let failNote = '';
 
-      if (result && result.pass) {
-        ui.photoPreview.innerHTML = '<img alt="인증 사진" src="' + URL.createObjectURL(file) + '">';
-        ui.photoStatus.textContent = '✅ 인증 성공! ' + (result.comment || '');
-        setTimeout(() => {
-          ui.photoModal.classList.add('hidden');
-          state.phase = 'dialogue';
-          resetStepForPhoto();
-          applyChoice(dlg.photoChoice);
-          toast('☕ 카페인 방어막 전개 — 회의실 히든 선택지 해금', 2600);
-        }, 700);
-      } else {
-        ui.photoStatus.textContent = '❌ 인증 실패: ' + ((result && result.comment) || '컵이나 음료가 보이지 않아요.');
+    /* 1) 이 브라우저에 Gemini 키가 있으면 → 압축한 사진을 Vision으로 직접 판정 */
+    if (GEMINI.hasKey()) {
+      try {
+        const shot = await shrinkPhoto(file, 1024);
+        const r = await GEMINI.verifyPhoto(shot.base64, shot.mimeType, PHOTO_CRITERIA);
+        if (r.ok) { result = r.data; clearKeyError(); }
+        else { failNote = r.error; markKeyError(r.error); }
+      } catch (err) {
+        failNote = (err && err.message) || '사진 처리 중 오류';
       }
-    } catch (err) {
-      ui.photoStatus.textContent = '❌ 처리 중 오류: ' + err.message;
     }
-    ui.cameraInput.value = '';
+
+    /* 2) 로컬 Node 서버 모드(/api/verify-photo) — 기존과 동일하게 호환 */
+    if (!result) {
+      try {
+        const { base64, mimeType } = await fileToBase64(file);
+        const res = await postApi('/api/verify-photo', {
+          imageBase64: base64,
+          mimeType,
+          criteria: PHOTO_CRITERIA
+        });
+        if (res.error) throw new Error(res.error);
+        if (!res.offline && res.data) result = res.data;
+      } catch (err) {
+        failNote = failNote || (err && err.message) || '';
+      }
+    }
+
+    /* 3) 키가 없으면 기존처럼 Mock 통과 (정적 호스팅 데모) */
+    if (!result && !GEMINI.hasKey()) {
+      result = { pass: true, comment: '[Mock] 브라우저 데모 인증 완료!' };
+    }
+
+    try {
+      if (result && result.pass) {
+        applyPhotoPass(file, result.comment || '');
+      } else if (result) {
+        ui.photoStatus.textContent = '❌ 인증 실패: ' + ((result && result.comment) || '컵이나 음료가 보이지 않아요.');
+        $('btn-photo-shot').disabled = false;
+        $('btn-photo-mock').classList.remove('hidden');
+      } else {
+        ui.photoStatus.textContent = '❌ AI 판정 실패 — ' + (failNote || '키를 확인하고 다시 찍어 주세요.') +
+          ' · 위 「키 변경」에서 키를 고치거나, 아래 「자체 판정으로 통과」를 누를 수 있어요.';
+        $('btn-photo-shot').disabled = false;
+        $('btn-photo-mock').classList.remove('hidden');
+      }
+    } finally {
+      ui.cameraInput.value = '';
+    }
   });
 
   function resetStepForPhoto() {
@@ -1600,30 +2024,86 @@
       ui.storyStatus.textContent = '회사에서 있었던 일을 한 줄 이상 적어주세요.';
       return;
     }
-    ui.storyStatus.textContent = 'AI가 당신의 썰로 하루 4개 이벤트를 구성하는 중...';
+    const buildBtn = $('btn-story-build');
+    buildBtn.disabled = true;
+
     let day = null;
-    try {
-      const res = await postApi('/api/generate-day', { storyText: text });
-      if (res.error) throw new Error(res.error);
-      if (!res.offline && res.data) {
-        if (window.OFFICE_VALIDATE_DAY && window.OFFICE_VALIDATE_DAY(res.data)) {
-          day = normalizeDay(res.data);
-        } else if (res.data.events) {
-          day = normalizeDay(res.data);
-        }
+    let failNote = '';
+    let fromAI = '';
+
+    /* 1) 브라우저에 키가 있으면 → Gemini REST를 직접 호출 (BYOK) */
+    if (GEMINI.hasKey()) {
+      ui.storyStatus.textContent = '⚡ Gemini AI(gemini-2.5-flash)가 썰로 하루를 구성하는 중... (10~20초)';
+      const r = await GEMINI.generateDay(text);
+      if (r.ok) {
+        day = ensureDayRules(normalizeDay(r.data));
+        fromAI = '⚡ Gemini AI가 만든 하루';
+        clearKeyError();
+      } else {
+        failNote = r.error;
+        markKeyError(r.error);
       }
-    } catch (err) {
-      ui.storyStatus.textContent = '⚠️ AI 생성 실패(' + err.message + ') — 브라우저 썰 엔진으로 대체합니다.';
+    } else {
+      ui.storyStatus.textContent = 'AI가 당신의 썰로 하루 5개 구역을 구성하는 중...';
     }
-    if (!day) day = C.buildMockDay(text);
-    if (!day.events) day = C.buildMockDay(text);
+
+    /* 2) 로컬 Node 서버 모드(/api/generate-day) — 기존과 동일하게 호환 */
+    if (!day) {
+      try {
+        const res = await postApi('/api/generate-day', { storyText: text });
+        if (res.error) throw new Error(res.error);
+        if (!res.offline && res.data && !res.data.use_client_fallback && (res.data.zones || res.data.events)) {
+          day = ensureDayRules(normalizeDay(res.data));
+          fromAI = '🖥️ 서버 AI가 만든 하루';
+        }
+      } catch (err) {
+        failNote = failNote || (err && err.message) || 'AI 생성 실패';
+      }
+    }
+
+    /* 3) 둘 다 없으면 브라우저 썰 엔진 */
+    if (!day) day = ensureDayRules(normalizeDay(C.buildMockDay(text)));
+    const usedAI = !!fromAI;
 
     ui.storyModal.classList.add('hidden');
     const custom = day.isCustom ? day : normalizeDay(day);
     startNewGame(custom);
     const kw = (day.keywords && day.keywords.length) ? ' · 키워드: ' + day.keywords.join(', ') : '';
-    toast('📝 ' + day.title + kw, 3200);
+    if (usedAI) toast(fromAI + ' · ' + day.title + kw, 3200);
+    else if (failNote) toast('⚠️ Gemini 실패 — ' + failNote + ' · 자체 조립 모드로 하루를 만듭니다', 3800);
+    else toast('🎮 자체 조립 모드 · ' + day.title + kw, 3200);
+    buildBtn.disabled = false;
   });
+
+  /* AI 응답이 규칙(탕비실 사진 선택지·회의실 카페인 히든)을 빠뜨려도 게임이 멈추지 않게 보정 */
+  function ensureDayRules(day) {
+    if (!day || !day.zones) return day;
+    const pantry = day.zones.pantry;
+    if (pantry && pantry.choices) {
+      let photo = pantry.choices.find((c) => c && c.photo);
+      if (!photo) {
+        photo = pantry.choices[1] || pantry.choices[0];
+        if (photo) { photo.photo = true; photo.buff = 'caffeine'; }
+      }
+      if (photo) {
+        photo.photo = true;
+        photo.buff = 'caffeine';
+        photo.effects = { mental: 20, team: 2, trust: 0 };
+        photo.hint = C.effHint(photo.effects);
+        photo.resultTitle = photo.resultTitle && /사진|컵|카페인/.test(photo.resultTitle) ? photo.resultTitle : '☕ 카페인 방어막 전개';
+        photo.result = '지금 손에 든 컵을 찍어 올렸다.\n화면에 [카페인 방어막]이 전개됐다.';
+      }
+    }
+    const meeting = day.zones.meeting;
+    if (meeting && meeting.choices && meeting.choices.length) {
+      const hasHidden = meeting.choices.some((c) => c && c.req === 'caffeine');
+      if (!hasHidden) {
+        const target = meeting.choices[2] || meeting.choices[meeting.choices.length - 1];
+        if (target) target.req = 'caffeine';
+      }
+    }
+    return day;
+  }
 
   function normalizeDay(raw) {
     const base = DAYS[0];
@@ -2903,6 +3383,7 @@
   refreshIntro();
   refreshHud();
   updateColBadges();
+  initKeyUI();
   updateProximity();
   requestAnimationFrame(frame);
 
@@ -2947,6 +3428,19 @@
     } : null),
     collection: () => readCollection(),
     openCollection, closeCollection,
+    gemini: {
+      storeKey: GEMINI.KEY_STORE,
+      model: GEMINI.MODEL,
+      endpoint: GEMINI.BASE,
+      hasKey: () => GEMINI.hasKey(),
+      key: () => GEMINI.getKey(),
+      masked: () => GEMINI.mask(GEMINI.getKey()),
+      save: (k) => GEMINI.save(k),
+      clear: () => GEMINI.clear(),
+      lastError: () => keyErrorMsg,
+      openModal: openKeyModal,
+      closeModal: closeKeyModal
+    },
     sound: {
       muted: () => SND.isMuted(),
       set: (v) => { SND.setMuted(v); syncSoundBtn(); }
